@@ -162,6 +162,22 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 
 **重入纪律**：同一时刻只允许一层 Host → Guest 重入。若回调执行期间又有事件到达，事件排队等待本轮重入结束后再处理，避免嵌套破坏现场。
 
+**阶段 5 落地实现**（见 `packages/mrp/README.md` 与 [ADR-0006](./adr/0006-session-loop-and-input-events.md)）：
+
+- `MrpSession`（`packages/mrp`）：`ready → running ⇄ paused → stopped / faulted`；`start()`
+  运行主程序初始化，`step(now?)` 推进一步帧，`pause()` / `resume()` 用 `TimerQueue.shift()`
+  平移未触发定时器与帧时刻，`stop()` / `dispose()` 清理资源；
+- 每帧固定顺序：定时器回调 → 宿主 `networkPoller()` → 输入事件
+  （`enqueueInput` 队列 → `InputSource.poll()`）→ 重入排队事件（上限
+  `maxEventsPerFrame`）→ 显存提交（`framebuffer.flush()` +
+  `takeCommittedRegion()`）→ 音频刷新；
+- 帧驱动：`pal` 的 `FrameScheduler` 端口 + `apps/web/src/rafScheduler.ts` 的
+  `requestAnimationFrame` 适配（无头缺省 `setTimeout` 兜底），`startDriving()` /
+  `stopDriving()` 逐帧 `step()`；
+- 故障：主程序 / 回调死循环按 `frameInstructionBudget` 中断，访存异常与内部错误
+  统一转为 `SessionFault`（kind / codeName / pc / mode / 寄存器快照），会话进入
+  `faulted`；`diagnostics()` 提供最近 API 调用、堆泄漏、定时器 / Socket、寄存器快照与模块信息。
+
 ---
 
 ## 8. 工程落地与防踩坑

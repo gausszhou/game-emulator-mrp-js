@@ -4,14 +4,14 @@
 
 设计核心不是"仿真硬件"，而是**虚拟内存管理 + 双向 ABI 桥接 + Mythroad 运行时重构**：指令执行复用 Unicorn Engine 的 Wasm 构建，模拟器主体通过 Emscripten 编译为 Wasm 在浏览器中运行。
 
-> **当前状态：阶段 0–4 已完成。** workspace 六包骨架、CI、Unicorn 2.1.4 ARM
+> **当前状态：阶段 0–5 已完成。** workspace 六包骨架、CI、Unicorn 2.1.4 ARM
 > 单架构 Wasm（随仓库分发，见 [ADR-0003](./docs/adr/0003-vendored-unicorn-wasm.md)）、
 > CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 /
-> gzip / VFS / `.ext` 模块加载（[ADR-0004](./docs/adr/0004-mrp-package-and-ext-abi.md)），
-> 以及 `runtime` 的 HLE 服务（堆、RGB565 绘制、定时器、基础系统 API、字体、音频、
-> 网络状态机与 `MrpRuntime` 装配）已落地；Unicorn Wasm 的访存异常缺陷以基本块预算
-> 与范围钩子规避（[ADR-0005](./docs/adr/0005-unicorn-wasm-fault-and-budget.md)）。
-> 后续阶段按 [ROADMAP.md](./ROADMAP.md) 推进（阶段 5–9 待办）。
+> gzip / VFS / `.ext` 模块加载（[ADR-0004](./docs/adr/0004-mrp-package-and-ext-abi.md)）、
+> `runtime` 的 HLE 服务与 `MrpRuntime` 装配（[ADR-0005](./docs/adr/0005-unicorn-wasm-fault-and-budget.md)），
+> 以及 `MrpSession` 主循环 / 帧步进 / 暂停恢复 / 输入事件 / 故障诊断
+> （[ADR-0006](./docs/adr/0006-session-loop-and-input-events.md)）已落地。
+> 后续阶段按 [ROADMAP.md](./ROADMAP.md) 推进（阶段 6–9 待办）。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
 > - 工程采用 pnpm workspace 分包管理（[ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md)）
@@ -53,6 +53,9 @@
 - **HLE 运行时服务**：`packages/runtime` 提供堆分配、RGB565 帧缓冲绘制、定时器队列、
   宿主注入位图字体、音频环形缓冲与网络状态机，并由 `MrpRuntime` 注册全部合成 HLE API；
   API 列表与语义见 [packages/runtime/README.md](./packages/runtime/README.md)。
+- **会话主循环**：`packages/mrp` 的 `MrpSession` 提供启动 / 暂停 / 恢复 / 停止 /
+  帧步进、六步帧顺序、输入事件映射、`FrameScheduler` 驱动与运行诊断；详见
+  [packages/mrp/README.md](./packages/mrp/README.md)。
 - **Host → Guest**：保存现场、注入参数、LR 指向哨兵地址 `0x0001_FFFF`，回调返回命中哨兵即停止本轮执行；同一时刻仅允许一层重入，其余事件排队。
 - **虚拟内存**：零页不映射用于捕获空指针；代码与 `.ext` 区 RWX；独立 RGB565 显存区；堆区与向下增长栈区。
 - **主循环**：由 `requestAnimationFrame` 驱动（约 60 FPS），处理定时器、网络、输入与显存提交。

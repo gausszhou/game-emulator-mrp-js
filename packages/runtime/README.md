@@ -35,8 +35,8 @@ const runtime = new MrpRuntime({
 | 模块 | 导出 | 说明 |
 |---|---|---|
 | `heap.ts` | `HeapAllocator` | 堆区（`0x0060_0000` 起 8MB）8 字节对齐首次适配分配 / 合并 / 泄漏检测；块头写入 Guest 内存 |
-| `framebuffer.ts` | `VgaFrameBuffer` | RGB565 虚拟显存镜像 + 脏矩形 + `flush()` 回写 Guest 内存；清屏、点、线、矩形、填充、位图、`toRgba()` |
-| `timers.ts` | `TimerQueue` | 按 `(dueAt, 插入序)` 排序的定时器队列；周期定时器从触发时刻重排，不补发积压 |
+| `framebuffer.ts` | `VgaFrameBuffer` | RGB565 虚拟显存镜像 + 脏矩形 + `flush()` 回写 Guest 内存（`takeCommittedRegion()` 汇总本帧已提交区域）；清屏、点、线、矩形、填充、位图、`toRgba()` |
+| `timers.ts` | `TimerQueue` | 按 `(dueAt, 插入序)` 排序的定时器队列；周期定时器从触发时刻重排，不补发积压；`shift(offsetMs)` 用于暂停 / 恢复平移未触发条目 |
 | `font.ts` | `BitmapFont` / `FontRenderer` | 1bpp 行位图字形、resolver 缓存、多行 / 缩放文字绘制；字形数据由宿主注入 |
 | `audio.ts` | `AudioService` | 有界环形缓冲（默认 64KiB）+ 小端 16 位 PCM 转 `Int16Array` 交给 `AudioSink`；音量 0..100 → 0..1 |
 | `network.ts` | `NetworkStateMachine` | Socket 状态机（CLOSED / CONNECTING / CONNECTED / ERROR）+ 收 / 发环形缓冲；可注入 `NetworkDriver` |
@@ -74,8 +74,9 @@ const runtime = new MrpRuntime({
 | `mr_timerAdd` | `delayMs, intervalMs: u32, callback: pointer → i32` | `intervalMs=0` 一次性，否则周期；回调地址必须在代码区（Thumb 低位允许）；返回定时器 ID，非法返回 -1 |
 | `mr_timerCancel` | `id: u32 → i32` | 取消成功 0，未知 ID -1 |
 
-宿主调用 `runtime.pollTimers(now?)` 触发到期回调；回调以 `R0 = timerId` 通过
-`AbiBridge.invokeGuest` 重入执行，返回值包含 `{ timerId, invokedAt, outcome }`。
+宿主调用 `runtime.pollTimers(now?, options?)` 触发到期回调；回调以 `R0 = timerId` 通过
+`AbiBridge.invokeGuest` 重入执行（`options.instructionBudget` 控制回调预算），
+返回值包含 `{ timerId, invokedAt, outcome }`。
 
 ### 基础系统
 
@@ -90,7 +91,7 @@ const runtime = new MrpRuntime({
 | `mrc_memcmp` | `a, b: pointer, n: u32 → i32` | 比较返回 -1 / 0 / 1；失败返回 0 |
 | `mr_resourceSize` | `name: pointer → i32` | 查询 VFS 文件大小；不存在 / 非法路径 -1 |
 | `mr_resourceRead` | `name, dst: pointer, maxLen: u32 → i32` | 从 VFS 读取至多 `maxLen` 字节到 `dst`，返回读取字节数；失败 -1 |
-| `mr_eventRegister` | `callback: pointer → i32` | 注册事件回调（代码区地址；成功 0，非法 -1）；宿主调用 `runtime.dispatchEvent(code, p1, p2)`，回调参数为 `R0=code, R1=p1, R2=p2` |
+| `mr_eventRegister` | `callback: pointer → i32` | 注册事件回调（代码区地址；成功 0，非法 -1）；宿主调用 `runtime.dispatchEvent(code, p1, p2, options?)`，回调参数为 `R0=code, R1=p1, R2=p2` |
 | `mr_exit` | `code: i32 → i32` | 记录退出码（`runtime.exitCode` / `runtime.exited`）并 `stopGuest()` 中止本轮；返回 0 |
 
 ### 音频
