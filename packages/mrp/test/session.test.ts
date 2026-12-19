@@ -16,6 +16,7 @@ import {
   MrpSession,
   NET_ERROR,
   NETWORK_EVENT_KIND,
+  formatApiTraceReport,
   readUint32,
   SOCKET_STATE,
   writeUint32,
@@ -767,6 +768,63 @@ describe("MrpSession：异步网络事件回调（阶段 7）", () => {
     } finally {
       session.dispose();
       expect(driver.closes).toEqual([]); // ERROR 状态的 Socket 不通知驱动 close
+    }
+  });
+});
+
+describe("MrpSession：API 黑盒追踪（阶段 8）", () => {
+  it("调用未注册跳板记录缺失 API 并触发 UnknownApiError", async () => {
+    const unknownStub = 0x0001_0000 + 33 * 4; // 已注册 33 个 API（索引 0..32）
+    const main = new ArmProgramBuilder(MAIN_BASE);
+    main.mov(12, unknownStub);
+    main.blx(12);
+    const session = await sessionWithMain(compileSelfContained(main), {
+      clock: new FakeClock(0),
+      frameInstructionBudget: FRAME_BUDGET,
+    });
+    try {
+      session.start();
+      expect(session.state).toBe("faulted");
+      expect(session.fault).toMatchObject({
+        kind: "guest-fault",
+        codeName: "UNKNOWN_API",
+      });
+      const diagnostics = session.diagnostics();
+      expect(diagnostics.apiTrace).toMatchObject({
+        totalCalls: 1,
+        knownCalls: 0,
+        unknownCalls: 1,
+        failedCalls: 0,
+      });
+      expect(diagnostics.apiTrace.unknownApis).toEqual([
+        {
+          address: unknownStub,
+          index: 33,
+          calls: 1,
+          firstSequence: 1,
+          lastSequence: 1,
+        },
+      ]);
+      expect(formatApiTraceReport(diagnostics.apiTrace)).toContain(
+        "trampoline[33]",
+      );
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it("已知 API 调用与失败记录进入追踪统计", async () => {
+    const session = await sessionWithMain(
+      new Uint8Array([0x1e, 0xff, 0x2f, 0xe1]), // bx lr
+      { clock: new FakeClock(0), frameInstructionBudget: FRAME_BUDGET },
+    );
+    try {
+      session.start();
+      const diagnostics = session.diagnostics();
+      expect(diagnostics.apiTrace.totalCalls).toBe(0);
+      expect(diagnostics.apiTrace.unknownApis).toEqual([]);
+    } finally {
+      session.dispose();
     }
   });
 });

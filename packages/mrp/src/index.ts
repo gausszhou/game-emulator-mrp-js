@@ -13,3 +13,5 @@ export * from "@gausszhou/mrp-core";
 export * from "@gausszhou/mrp-runtime";
 export * from "@gausszhou/mrp-pal";
 export * from "./session.ts";
+export * from "./apiTracer.ts";
+export * from "./performance.ts";

@@ -57,6 +57,7 @@ import {
   type TimerDispatchResult,
   type NetworkEvent,
 } from "@gausszhou/mrp-runtime";
+import { ApiTracer, type ApiTraceReport } from "./apiTracer.ts";
 
 /** 会话状态机。 */
 export type SessionState = "ready" | "running" | "paused" | "stopped" | "faulted";
@@ -134,6 +135,8 @@ export interface SessionDiagnostics {
   readonly snapshot: RegisterSnapshot;
   /** 启发式调用栈：从 SP 向上扫描栈上落在代码段的返回地址（最多 8 个）。 */
   readonly guestCallStack: readonly number[];
+  /** API 黑盒追踪聚合（缺失未注册跳板 / 失败调用 / 使用统计）。 */
+  readonly apiTrace: ApiTraceReport;
   readonly fault: SessionFault | undefined;
   readonly modules: {
     readonly main: string | undefined;
@@ -339,6 +342,8 @@ export class MrpSession {
   readonly package: MrpPackage;
   readonly loader: MrpModuleLoader;
   readonly clock: Clock;
+  /** 常驻 API 黑盒追踪器（按调用聚合，有界内存）。 */
+  readonly tracer: ApiTracer;
 
   readonly #scheduler: FrameScheduler;
   readonly #inputSource: InputSource | undefined;
@@ -367,12 +372,14 @@ export class MrpSession {
     runtime: MrpRuntime,
     loader: MrpModuleLoader,
     clock: Clock,
+    tracer: ApiTracer,
   ) {
     this.package = packageValue;
     this.bridge = bridge;
     this.runtime = runtime;
     this.loader = loader;
     this.clock = clock;
+    this.tracer = tracer;
     this.#scheduler = options.scheduler ?? createTimeoutScheduler();
     this.#inputSource = options.inputSource;
     this.#networkPoller = options.networkPoller;
@@ -432,8 +439,10 @@ export class MrpSession {
       );
     }
     const clock = options.clock ?? createDefaultClock();
+    const tracer = new ApiTracer();
     const bridge = await AbiBridge.create({
       callLogLimit: options.diagnosticsLimit ?? DEFAULT_DIAGNOSTICS_LIMIT,
+      onApiCall: (record) => tracer.record(record),
     });
     let runtime: MrpRuntime | undefined;
     try {
@@ -459,7 +468,15 @@ export class MrpSession {
           await loader.loadExtension(entry.name);
         }
       }
-      return new MrpSession(options, packageValue, bridge, runtime, loader, clock);
+      return new MrpSession(
+        options,
+        packageValue,
+        bridge,
+        runtime,
+        loader,
+        clock,
+        tracer,
+      );
     } catch (error) {
       runtime?.dispose();
       if (!bridge.closed) {
@@ -798,6 +815,7 @@ export class MrpSession {
       sockets: this.runtime.network.listSockets(),
       snapshot,
       guestCallStack: scanGuestCallStack(this.bridge.cpu, snapshot.sp),
+      apiTrace: this.tracer.report(),
       fault: this.#fault,
       modules: {
         main: this.loader.main?.name,

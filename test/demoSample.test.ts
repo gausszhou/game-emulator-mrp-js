@@ -94,6 +94,12 @@ describe("浏览器演示样本 hello.mrp", () => {
       });
       expect(fb.getPixel(25, 145)).toBe(0xffe0);
       expect(session.frameCount).toBe(3);
+      const trace = session.diagnostics().apiTrace;
+      expect(trace.unknownCalls).toBe(0);
+      expect(trace.failedCalls).toBe(0);
+      expect(trace.usage.map((entry) => entry.name)).toEqual(
+        expect.arrayContaining(["mr_clearScreen", "mr_eventRegister", "mr_fillRect", "mr_exit"]),
+      );
     } finally {
       session.dispose();
     }

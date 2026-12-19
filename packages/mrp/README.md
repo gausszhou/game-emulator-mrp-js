@@ -77,6 +77,20 @@ I/O（事件队列空时立即继续）。
 预算内被中断后，会话进入 `faulted`，帧结果 `frame.fault` 与 `session.fault`
 给出中断位置，`diagnostics()` 可输出最近 API 调用与完整寄存器快照。
 
+## API 黑盒追踪与性能基线
+
+- `diagnostics().apiTrace` 与常驻的 `session.tracer`（`ApiTracer`）聚合调用统计：
+  每个已知 API 的调用次数 / 失败次数 / 最近返回值或错误；缺失跳板调用按
+  `(index, address)` 统计 `trampoline[index]` 调用次数与首末序号；失败类别按
+  `(name, error)` 统计；聚合表有界（未知 API 256、失败类别 64），溢出计入
+  `droppedRecords`。`tracer.report()` / `tracer.format()` 可输出可读报告；
+- CLI：`pnpm trace:mrp <file.mrp> [--frames N] [--budget N] [--json]`（需先 `pnpm build`）；
+- `summarizeTimings(samples)` 提供最近秩百分位统计；`pnpm profile:mrp <file.mrp>`
+  测量每帧 `step`、`framebuffer.flush`、内存与追踪摘要（基准样本
+  `test/fixtures/bench.mrp`）；
+- 测试：`packages/mrp/test/apiTracer.test.ts`、`performance.test.ts`、
+  `session.test.ts`（未注册跳板 33 → `UNKNOWN_API` 并记录缺失 API）。
+
 限额选项：`frameInstructionBudget`（默认 1,000,000，按基本块粒度保守中断，见
 ADR-0005）、`maxEventsPerFrame`（默认 256）、`diagnosticsLimit`（默认 50）。
 
