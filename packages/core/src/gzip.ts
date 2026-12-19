@@ -11,6 +11,8 @@
 
 /** 默认分块大小（字节）。 */
 export const DEFAULT_GZIP_CHUNK_SIZE = 16 * 1024;
+/** 默认单次流式解压最大输出（64 MiB），防止 gzip 炸弹耗尽内存。 */
+export const DEFAULT_GZIP_MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 /** 判断字节数组是否以 gzip 魔数（1F 8B）开头。 */
 export function isGzipData(data: Uint8Array): boolean {
@@ -20,6 +22,8 @@ export function isGzipData(data: Uint8Array): boolean {
 export interface GzipStreamOptions {
   /** 输入分块大小（字节），默认 16 KiB。 */
   readonly chunkSize?: number;
+  /** 解压输出字节上限，默认 64 MiB；超出时抛出 `RangeError`。 */
+  readonly maxOutputBytes?: number;
 }
 
 function resolveChunkSize(value: number | undefined): number {
@@ -28,6 +32,14 @@ function resolveChunkSize(value: number | undefined): number {
     throw new RangeError(`chunkSize 必须是正整数：${String(value)}`);
   }
   return chunkSize;
+}
+
+function resolveMaxOutputBytes(value: number | undefined): number {
+  const limit = value ?? DEFAULT_GZIP_MAX_OUTPUT_BYTES;
+  if (!Number.isInteger(limit) || limit <= 0) {
+    throw new RangeError(`maxOutputBytes 必须是正整数：${String(value)}`);
+  }
+  return limit;
 }
 
 /**
@@ -42,6 +54,7 @@ export async function* gunzipStream(
   options: GzipStreamOptions = {},
 ): AsyncGenerator<Uint8Array, void, void> {
   const chunkSize = resolveChunkSize(options.chunkSize);
+  const maxOutputBytes = resolveMaxOutputBytes(options.maxOutputBytes);
   if (typeof DecompressionStream === "undefined") {
     throw new Error("当前运行时缺少 DecompressionStream，无法解压 gzip 资源");
   }
@@ -67,10 +80,17 @@ export async function* gunzipStream(
   // 输入不是合法 gzip 时由 reader.read() 抛出原始错误；泵入侧错误避免未处理拒绝。
   pump.catch(() => undefined);
   try {
+    let totalBytes = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       if (value !== undefined && value.length > 0) {
+        totalBytes += value.length;
+        if (totalBytes > maxOutputBytes) {
+          throw new RangeError(
+            `gzip 解压输出超过上限 ${maxOutputBytes} 字节（已输出 ${totalBytes} 字节）`,
+          );
+        }
         yield new Uint8Array(value);
       }
     }

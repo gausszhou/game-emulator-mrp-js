@@ -90,6 +90,22 @@ describe("gzip 流式解压", () => {
     await expect(gunzipBytes(new Uint8Array([1, 2, 3]))).rejects.toThrow();
   });
 
+  it("输出超过 maxOutputBytes 上限时中止解压（防 gzip 炸弹）", async () => {
+    const compressed = new Uint8Array(gzipSync(new Uint8Array(4096)));
+    await expect(
+      collectChunks(gunzipStream(compressed, { maxOutputBytes: 1024 })),
+    ).rejects.toThrow(/上限 1024 字节/);
+    await expect(
+      collectChunks(gunzipStream(compressed, { maxOutputBytes: 4096 })),
+    ).resolves.toHaveLength(4096);
+    await expect(
+      collectChunks(gunzipStream(compressed, { maxOutputBytes: 0 })),
+    ).rejects.toThrow(RangeError);
+    await expect(
+      collectChunks(gunzipStream(compressed, { maxOutputBytes: 1.5 })),
+    ).rejects.toThrow(RangeError);
+  });
+
   it("collectChunks 拼接多个分块并跳过空分块", async () => {
     const chunks = (async function* () {
       yield new Uint8Array([1, 2]);
