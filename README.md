@@ -20,9 +20,10 @@
 > 畸形输入测试、CI 与 GitHub Pages 部署、`NOTICE` 与扩展边界文档
 > （[ADR-0010](./docs/adr/0010-release-engineering-and-safety-guards.md)、
 > [docs/EXTENSIONS.md](./docs/EXTENSIONS.md)）已落地；真实商业样本使用 `start.mr` Lua
-> 字节码，已实现 Mythroad Lua 5.0 字节码解析、VM 与基础标准库
-> （[ADR-0012](./docs/adr/0012-mythroad-lua50-runtime.md)），但固件 API 层与真实
-> `.ext` 桥接尚未完成、Lua 路径尚未接入会话，真实商业样本暂不能启动。
+> 字节码，已实现 Mythroad Lua 5.0 字节码解析、VM、基础标准库与固件 API 层
+> （[ADR-0012](./docs/adr/0012-mythroad-lua50-runtime.md)），并用模拟 `.ext` 桥在本地
+> 跑通 PvZ `start.mr` 启动流程（`pnpm lua:mrp`）；真实 `.ext` ARM 桥与 Lua 路径接入会话
+> 尚未完成，经 `MrpSession` 启动真实样本仍被 `UNSUPPORTED_START_MR` 阻塞。
 > 阶段验收缺口见 [ROADMAP.md](./ROADMAP.md) 与 [COMPATIBILITY.md](./COMPATIBILITY.md)。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
@@ -122,6 +123,7 @@ pnpm demo:mrp     # 生成浏览器演示样本 apps/web/public/samples/hello.mr
 pnpm bench:mrp    # 生成性能基线合成样本 test/fixtures/bench.mrp
 pnpm trace:mrp test/fixtures/bench.mrp --frames 5 --json  # API 黑盒追踪（需先 build）
 pnpm profile:mrp <file.mrp> [--frames N] [--json] # 性能基线（需先 build）
+pnpm lua:mrp <file.mrp> [--budget N]  # Lua 5.0 / 固件层运行 start.mr（模拟 .ext 桥，需先 build）
 pnpm e2e:real     # 本地真实样本（默认 .tmp/roms/植物大战僵尸.mrp）端到端检查
 pnpm build:pages  # 按 GitHub Pages 子路径构建 apps/web
 ```

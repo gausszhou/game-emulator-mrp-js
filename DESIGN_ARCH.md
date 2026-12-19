@@ -226,8 +226,8 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - **真实样本格式发现**：公开 MRP 样本的 `start.mr` 是 Mythroad Lua 字节码（`\x1bMRP` 头 + Lua
   符号），`cfunction.ext` 是 `MRPGCMAP` + ARM 原生扩展；主程序不是 ARM 代码。加载器在
   无 `main.bin`/`main.ext` 但存在 `start.mr` 时返回 `MrpLoadError("UNSUPPORTED_START_MR")`，
-  不再误把 `cfunction.ext` 当主程序；已实现 Mythroad Lua 5.0 chunk 解析、VM 与基础
-  标准库（见下文与 [ADR-0012](./adr/0012-mythroad-lua50-runtime.md)），固件运行层 /
+  不再误把 `cfunction.ext` 当主程序；已实现 Mythroad Lua 5.0 chunk 解析、VM、基础
+  标准库与固件 API 层（见下文与 [ADR-0012](./adr/0012-mythroad-lua50-runtime.md)），
   真实 `.ext` 桥接尚未实现，Lua 路径尚未接入 `MrpSession`；
 - **黑盒追踪**：`ApiTracer` 常驻 `AbiBridge.onApiCall`，有界聚合未知跳板调用、失败调用与
   API 使用统计，`session.tracer` / `diagnostics().apiTrace` / 诊断报告 / `pnpm trace:mrp`
@@ -274,9 +274,14 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   元方法、`pcall`、调用深度上限 200、指令预算 `LuaBudgetError` 不可被 `pcall` 吞掉）
   与基础标准库（base / string / table / math 子集，字符串按 0..255 字节串、number
   按 32 位有符号整数）；
-- 当前只提供库级 API，尚未接入 `MrpSession`、Worker 与 Web UI；真实样本仍以
-  `UNSUPPORTED_START_MR`（exit 3）阻塞。后续实现固件 API 层与真实 `.ext` 的
-  150 槽 ABI（与 `0x0001_0000` 的 33 个合成跳板隔离）。
+- `MythroadFirmware` 固件层（`_com` / `_strCom` / `GetSysInfo` / `_t` / `_gc` /
+  `_error` / `Exit`、单定时器、`file`、绘制 DrawCommand 记录、`string.subV` /
+  `string.pack` / `string.unpack`）与可注入的 `extensions` 扩展桥；字符串指针登记、
+  绘制记录、文件句柄均有上限，文件句柄当前以 table 近似真实 userdata；
+- 本地 `pnpm lua:mrp` 使用模拟 `.ext` 桥执行 PvZ `start.mr`（93 条指令，无 `Exit`）；
+  真实 `.ext` 的 150 槽 ABI（与 `0x0001_0000` 的 33 个合成跳板隔离）与
+  `MrpSession` / Worker / Web 接入尚未实现，`pnpm e2e:real` 仍以
+  `UNSUPPORTED_START_MR`（exit 3）阻塞。
 
 ---
 

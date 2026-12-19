@@ -11,7 +11,7 @@
 | 合成 `.mrp`（`main.bin` ARM 主程序） | ✅ 可运行 | `test/fixtures/synthetic.mrp`、`apps/web/public/samples/hello.mrp`、`test/fixtures/bench.mrp` |
 | Web 宿主 / Worker / Canvas / 输入 / 样本库 / 音频 / 网络 | ✅ 可用 | 阶段 6–7 实现；浏览器无头实测通过 |
 | `.mrp` 包结构解析（MRPG 头、CRC、条目表、gzip） | ✅ 可用 | 真实样本 `helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp` 均可解析并列出条目 |
-| 真实商业 MRP 应用启动（`start.mr`） | ❌ 不可用 | 真实样本主程序 `start.mr` 是 **Mythroad Lua 字节码**；已实现 chunk 解析 / Lua 5.0 VM / 基础标准库（ADR-0012），但固件 API 层与真实 `.ext` 桥接未接入，仍无法启动 |
+| 真实商业 MRP 应用启动（`start.mr`） | ❌ 不可用 | 真实样本主程序 `start.mr` 是 **Mythroad Lua 字节码**；已实现 chunk 解析 / Lua 5.0 VM / 基础标准库 / 固件 API 层（ADR-0012），并用模拟 `.ext` 桥在本地跑通 PvZ `start.mr`；但真实 `.ext` ARM 桥与会话接入未完成，经 `MrpSession` 仍无法启动 |
 | 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 可被加载器识别为扩展条目；真实 `CMAP` 符号表 / 重定位与固件上下文尚未对接 |
 | 真实 HLE API 覆盖 | ⚠️ 部分 | 已实现 33 个合成 HLE API；未注册跳板调用由追踪器按 `trampoline[index]` 计数（待真实样本可启动后积累清单） |
 | 真实输入键码 / 存档路径 / 资源格式（BMP/MID 等） | ⚠️ 未验证 | 输入为合成 v1 映射；VFS 可读取条目，但真实资源解码与持久化未做兼容验证 |
@@ -57,6 +57,23 @@
 - 当前运行结果（`pnpm e2e:real`）：包结构诊断成功，启动在 `MrpSession.create`
   阶段以 `UNSUPPORTED_START_MR` 阻塞（exit code 3），未执行任何 Guest 指令 / API。
 
+### Lua / 固件层本地进展（ADR-0012）
+
+- 已实现 `.mr` chunk 解析、Lua 5.0 VM、基础标准库与 Mythroad 固件 API 层
+  （`packages/mrp/src/lua/`）：`_com` / `_strCom` / `GetSysInfo` / `_t` / `_gc` /
+  `_error` / `Exit`、`TimerStart` / `TimerStop`、`file`、绘制全局与
+  `string.subV` / `string.pack` / `string.unpack`；
+- 通过可注入的 `extensions` 模拟桥（不执行 ARM），PvZ 专属 `start.mr`（解压 3787 B）
+  在本地完整执行 93 条指令且未调用 `Exit`：`_strCom(601, "mrc_loader.ext")` →
+  `_strCom(800, ..., 0)` 返回 3 → `_strCom(801, "", 1)` → 解析 cfunction 指针后
+  `_strCom(800, {ptr,len}, 0)` 返回 0 → `_strCom(801, {1,vmver}, 6)` →
+  `_strCom(801, "", 0)` → `_strCom(801, packed, 1)`；
+- 公开样本 `helloworld.mrp` 的通用 `start.mr` 同样在模拟桥下完整执行（70 条指令，
+  未调用 `Exit`），说明该路径不局限于 PvZ；
+- 复现：`pnpm lua:mrp .tmp/roms/植物大战僵尸.mrp`（需先 `pnpm build`，样本不提交）；
+- 仍缺：真实 `.ext` 的 ARM 150 槽 ABI 执行桥、`MrpSession` / Worker / Web 接入，以及
+  `_strCom(500–502)` 等扩展 API；`pnpm e2e:real` 仍以 `UNSUPPORTED_START_MR` 退出 3。
+
 > 真实 MRP 还需要把已实现的 Lua 5.0 VM 接入会话、补齐固件 API 层，以及处理
 > `cfunction.ext` 的真实 `CMAP` 符号重定位与上下文；这是阶段 8 验收
 > 「真实样本进入可交互画面」尚未满足的根因，已记录在 ROADMAP 与
@@ -71,6 +88,7 @@ curl -L -o .tmp/samples/helloworld.mrp \
   https://raw.githubusercontent.com/jsz0402-hash/mrptool/main/samples/helloworld.mrp
 pnpm inspect:mrp .tmp/samples/helloworld.mrp
 pnpm build
+pnpm lua:mrp .tmp/roms/植物大战僵尸.mrp
 pnpm trace:mrp .tmp/samples/helloworld.mrp --frames 5   # 现在返回 UNSUPPORTED_START_MR
 pnpm e2e:real                                            # 默认测 PvZ；blocked 时 exit 3
 ```
@@ -146,9 +164,10 @@ done
 
 ## 5. 已知限制与后续方向
 
-1. **真实 MRP 主程序格式**：Mythroad Lua 5.0 字节码解析 / VM / 基础标准库已实现
-   （ADR-0012），但还需接入 `MrpSession`、补齐固件 API 层与真实 `.ext` 桥接，才能
-   启动真实商业应用；当前显式拒绝并给出错误。
+1. **真实 MRP 主程序格式**：Mythroad Lua 5.0 字节码解析 / VM / 基础标准库 / 固件
+   API 层已实现（ADR-0012），模拟 `.ext` 桥可在本地跑通 `start.mr`；但还需接入
+   `MrpSession`、实现真实 `.ext` 的 ARM 执行桥，才能启动真实商业应用；当前
+   `pnpm e2e:real` 仍显式拒绝。
 2. **真实 `.ext` 重定位**：`MRPGCMAP` 后符号表/重定位与运行上下文（`R0 = 导出表`）
    仍需真实样本逆向验证；当前 `.ext` 加载仅支持合成 v1 约定。
 3. **真实 HLE API 清单**：当前 33 个合成 HLE API 覆盖绘制 / 定时器 / 字符串 / 内存 /
@@ -167,6 +186,5 @@ done
 - ✅ P1 性能基线：`scripts/profile-mrp.mjs` + 上述可复现数据 + 浏览器 FPS；
 - ✅ P2 热点优化：显存回写复用缓冲（flush 均值降低约 42%）。
 
-**结论**：阶段 8 除「真实商业样本可交互启动」外的可落地项均已完成；该项依赖把
-已实现的 Lua 5.0 VM 接入会话并补齐固件 API / 真实 `.ext` 运行层，已如实记录为未满足
-的验收项。
+**结论**：阶段 8 除「真实商业样本可交互启动」外的可落地项均已完成；该项依赖真实
+`.ext` 的 ARM 执行桥与 Lua 路径的会话接入，已如实记录为未满足的验收项。

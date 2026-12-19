@@ -84,19 +84,26 @@ Unicorn，保持 DOM-free，Node / 浏览器共用，见
 [ADR-0012](../../docs/adr/0012-mythroad-lua50-runtime.md)）：
 
 ```ts
-import { LuaVm, installStandardLibraries } from "@gausszhou/mrp";
+import { MythroadFirmware, createLuaVm } from "@gausszhou/mrp";
 
-const vm = new LuaVm({ instructionBudget: 1_000_000 }); // 32 位整数 / 字节串语义
-installStandardLibraries(vm);                           // base / string / table / math 子集
-const results = vm.execute(startMrBytes);               // 执行 .mrp 中解压出的 start.mr
+const vm = createLuaVm({ instructionBudget: 1_000_000 }); // 已安装基础标准库
+const firmware = new MythroadFirmware(vm, {
+  filesystem: { read: (name) => preloadedEntries.get(name) },
+  extensions: extensionBridge, // 可注入；真实 .ext ARM 执行桥后续实现
+}).install();
+const results = vm.execute(startMrBytes);                 // 执行 .mrp 中解压出的 start.mr
 ```
 
 - `parseLuaChunk` / `decodeLuaInstruction` 解析 `\x1bMRP`（Lua 5.0.2 魔改）字节码与
   指令（RK 常量按 `MAXSTACK=250` 判定）；
 - `LuaBudgetError` 不可被 Lua `pcall` 捕获，调用深度默认上限 200；
-- 固件全局（`_com` / `_strCom` / `GetSysInfo` / `file` 等）与真实 `.ext` 桥接尚未实现，
-  Lua 路径也尚未接入 `MrpSession`；当前真实样本仍在会话创建阶段以
-  `UNSUPPORTED_START_MR` 阻塞。
+- `MythroadFirmware` 安装 `_com` / `_strCom` / `GetSysInfo` / `_t` / `_gc` /
+  `_error` / `Exit`、`TimerStart` / `TimerStop`、`file`、绘制全局与
+  `string.subV` / `string.pack` / `string.unpack`；字符串指针、绘制记录与文件句柄
+  有上限，文件句柄当前以 table 近似真实 userdata；
+- 扩展加载 / 调用通过 `extensions` 注入；真实 `.ext` ARM 桥与 Lua 路径接入
+  `MrpSession` 尚未实现，当前真实样本仍在会话创建阶段以 `UNSUPPORTED_START_MR`
+  阻塞。可用 `pnpm lua:mrp <file.mrp>` 以模拟 `.ext` 桥运行 `start.mr`（需先 `pnpm build`）。
 
 ## API 黑盒追踪与性能基线
 

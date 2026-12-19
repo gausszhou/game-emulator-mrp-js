@@ -6,7 +6,7 @@
 
 用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
 
-**当前状态：阶段 0–7 与 9 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化，以及契约 / golden / 许可证头 / 畸形输入测试、CI 与 Pages 部署、`NOTICE` 与扩展边界文档已落地；真实商业样本的 `start.mr` 为 Mythroad Lua 5.0 字节码，已实现 chunk 解析 / Lua VM / 基础标准库（ADR-0012），但固件 API 层与真实 `.ext` 桥接尚未接入会话（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
+**当前状态：阶段 0–7 与 9 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化，以及契约 / golden / 许可证头 / 畸形输入测试、CI 与 Pages 部署、`NOTICE` 与扩展边界文档已落地；真实商业样本的 `start.mr` 为 Mythroad Lua 5.0 字节码，已实现 chunk 解析 / Lua VM / 基础标准库 / 固件 API 层（ADR-0012），并用模拟 `.ext` 桥在本地跑通 PvZ `start.mr`；真实 `.ext` 桥接与 Lua 路径接入会话尚未完成（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
 
 ## 必读文档与决策
 
@@ -77,6 +77,7 @@ pnpm build
 pnpm build:pages
 pnpm trace:mrp test/fixtures/bench.mrp --frames 5
 pnpm profile:mrp test/fixtures/bench.mrp --frames 200
+pnpm lua:mrp .tmp/roms/植物大战僵尸.mrp   # Lua 5.0 / 固件层运行 start.mr（模拟 .ext 桥）
 pnpm e2e:real     # 本地真实样本（.tmp/roms/，不提交）端到端检查；blocked 时 exit 3
 pnpm dev          # apps/web
 pnpm preview

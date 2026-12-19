@@ -57,9 +57,10 @@ Unicorn 上的 ARM 代码，因此 `MrpSession.create` 只能以
 - 真实 `start.mr` 可在不依赖固件与真实样本的合成 chunk 测试中执行和验证；
   Lua VM / 标准库不依赖 Unicorn，后续可在 Worker 与 Node 中复用；
 - 运行时进入「TypeScript Lua + Unicorn ARM」双轨状态：会话层需要适配两种
-  主程序，固件 API 与真实 `.ext` 桥接仍是后续大工程。当前真实样本仍以
+  主程序。固件 API 层已作为独立模块落地（进展见 `DESIGN_ARCH.md` 与
+  `COMPATIBILITY.md`），瓶颈转为真实 `.ext` 桥接与会话接入；当前真实样本仍以
   `UNSUPPORTED_START_MR`（exit 3）阻塞，直到 Lua 路径接入 `MrpSession`；
-- 真实 `.ext` 的 150 槽 ABI、固件 API 覆盖、资源上限与追踪器接入需按真实
+- 真实 `.ext` 的 150 槽 ABI、其余固件 API 覆盖、资源上限与追踪器接入需按真实
   样本逐步补齐，并在每次扩展后用真实样本与合成测试共同验收。
 
 ## 被否决的备选方案
