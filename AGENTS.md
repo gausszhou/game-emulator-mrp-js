@@ -6,12 +6,12 @@
 
 用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
 
-**当前状态：设计阶段**，仓库中只有文档，尚无源码与工程脚手架。新增代码前先完成 [ROADMAP.md](./ROADMAP.md) 阶段 0（workspace 骨架）。
+**当前状态：阶段 0 已完成**：pnpm workspace 六包骨架、layering 守卫测试、最小 Web 页面与 CI 已落地；后续按 [ROADMAP.md](./ROADMAP.md) 阶段 1–9 推进。
 
 ## 必读文档与决策
 
 - 架构基线：`DESIGN_ARCH.md`
-- 路线图与验收：`ROADMAP.md`（阶段 0–9，所有条目当前均为待办）
+- 路线图与验收：`ROADMAP.md`（阶段 0 已完成，阶段 1–9 待办）
 - 已接受决策：
   - [ADR-0001](docs/adr/0001-web-only-host.md)：仅支持 Web 浏览器，不支持 iOS / Android / SDL2 桌面
   - [ADR-0002](docs/adr/0002-pnpm-workspace-packages.md)：pnpm workspace 六包分包与依赖方向
@@ -40,7 +40,7 @@ pal / unicorn ──▶ （零依赖）
 - **安全边界**：`.mrp` / `.ext` 视为不可信输入，不 `eval` / `new Function`，不执行宿主原生代码；零页不映射；校验返回 PC / LR 落在合法代码段；Guest 执行与 Host → Guest 重入设指令预算，防止死循环卡住页面。
 - **重入纪律**：同一时刻只允许一层 Host → Guest 重入，其余事件排队；不要在绘制或回调执行中途嵌套触发 Guest。
 
-## 工程约定（阶段 0 落地后适用）
+## 工程约定
 
 - 根 `package.json`：`private: true`、`type: module`；版本统一写在 `pnpm-workspace.yaml` 的 `catalog:`，包内用 `"catalog:"` 引用，不要写死版本；非必要不改 `pnpm-lock.yaml`。
 - ESM + TypeScript：内部相对导入必须带 `.ts` 后缀；类型导入用 `import type`（`verbatimModuleSyntax`）；不要留下未使用 import / 变量 / 参数（`noUnusedLocals` / `noUnusedParameters` 会失败）。
@@ -50,7 +50,7 @@ pal / unicorn ──▶ （零依赖）
 - 测试使用自造 ARM 程序 / 合成 `.mrp` 样本与 golden；真实商业 MRP 只放在 `.tmp/`（已 gitignore），不得提交，也不要让测试依赖本地真实样本。
 - 开发服务器端口避开 `game-emulator-j2me-js` 使用的 1648。
 
-## 常用命令（骨架落地后）
+## 常用命令
 
 ```bash
 pnpm install --frozen-lockfile

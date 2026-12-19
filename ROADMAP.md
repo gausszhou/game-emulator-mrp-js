@@ -3,9 +3,10 @@
 本路线图描述 MRP（Mythroad Runtime Platform）模拟器从工程骨架到「在浏览器中运行真实功能机 MRP 应用」的分阶段目标。
 每个阶段以「可自动验证的验收物」为完成标准，避免只堆代码而没有可验证成果。
 
-> 当前进度：**设计阶段**。架构基线见 [DESIGN_ARCH.md](./DESIGN_ARCH.md)，首批决策见
+> 当前进度：**阶段 0 已完成**（pnpm workspace 六包骨架、layering 守卫测试、最小 Web 页面与 CI）。
+> 架构基线见 [DESIGN_ARCH.md](./DESIGN_ARCH.md)，首批决策见
 > [ADR-0001](docs/adr/0001-web-only-host.md)（仅支持 Web）、[ADR-0002](docs/adr/0002-pnpm-workspace-packages.md)（pnpm workspace 分包）。
-> 仓库尚未开始编码，下面所有条目均为待办。
+> 阶段 1–9 条目均为待办。
 
 工程约定参考 `game-emulator-j2me-js`：
 
@@ -75,14 +76,14 @@ pal / unicorn ──▶ （零依赖）
 
 搭建 pnpm workspace、类型检查、测试与 CI，保证后续每层都有可落脚的边界。
 
-- [ ] **P0** `pnpm-workspace.yaml`、根 `package.json`、`pnpm-lock.yaml` 与 catalog 版本管理
-- [ ] **P0** `tsconfig.base.json`（strict / verbatimModuleSyntax / erasableSyntaxOnly）与各包 `tsconfig.json` / `tsconfig.build.json`
-- [ ] **P0** 按 ADR-0002 建立 6 个包的目录与 `package.json`，`pal` / `unicorn` 零依赖
-- [ ] **P0** Vitest（Node 环境）配置，根脚本 `dev` / `build` / `typecheck` / `test`
-- [ ] **P0** layering 测试：断言包依赖方向、`core` 以下不导入 DOM、`pal` / `unicorn` 零依赖
-- [ ] **P0** `apps/web` Vue 3 + Vite 最小页面（避开 j2me 的 1648 端口）
-- [ ] **P1** GitHub Actions CI：install / typecheck / test / build
-- [ ] **P1** `.gitignore` 覆盖构建产物与本地样本目录，`docs/adr/` 索引维护
+- [x] **P0** `pnpm-workspace.yaml`、根 `package.json`、`pnpm-lock.yaml` 与 catalog 版本管理
+- [x] **P0** `tsconfig.base.json`（strict / verbatimModuleSyntax / erasableSyntaxOnly）与各包 `tsconfig.json` / `tsconfig.build.json`
+- [x] **P0** 按 ADR-0002 建立 6 个包的目录与 `package.json`，`pal` / `unicorn` 零依赖
+- [x] **P0** Vitest（Node 环境）配置，根脚本 `dev` / `build` / `typecheck` / `test`
+- [x] **P0** layering 测试：断言包依赖方向、`core` 以下不导入 DOM、`pal` / `unicorn` 零依赖
+- [x] **P0** `apps/web` Vue 3 + Vite 最小页面（避开 j2me 的 1648 端口）
+- [x] **P1** GitHub Actions CI：install / typecheck / test / build
+- [x] **P1** `.gitignore` 覆盖构建产物与本地样本目录，`docs/adr/` 索引维护
 
 **验收**：全新克隆执行 `pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build` 全绿。
 
@@ -244,7 +245,7 @@ pal / unicorn ──▶ （零依赖）
 
 | 里程碑 | 内容 | 对应阶段 | 规模 | 状态 |
 |---|---|---|---|---|
-| M0 | workspace 骨架、CI、最小 Web 页面 | 阶段 0 | S | 未开始 |
+| M0 | workspace 骨架、CI、最小 Web 页面 | 阶段 0 | S | 已完成 |
 | M1 | Unicorn Wasm 后端 + 指令预算 | 阶段 1 | M | 未开始 |
 | M2 | 虚拟内存 + 双向 ABI 桥接 + 重入 | 阶段 2 | XL | 未开始 |
 | M3 | `.mrp` / `.ext` 加载与 VFS | 阶段 3 | L | 未开始 |

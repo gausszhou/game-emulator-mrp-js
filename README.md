@@ -4,7 +4,9 @@
 
 设计核心不是"仿真硬件"，而是**虚拟内存管理 + 双向 ABI 桥接 + Mythroad 运行时重构**：指令执行复用 Unicorn Engine 的 Wasm 构建，模拟器主体通过 Emscripten 编译为 Wasm 在浏览器中运行。
 
-> **当前状态：设计阶段。** 仓库目前只有架构、路线图与 ADR 文档，尚未开始编码。
+> **当前状态：阶段 0 已完成。** pnpm workspace 六包骨架、依赖方向守卫测试、
+> 最小 Vue 3 + Vite 浏览器宿主页面与 GitHub Actions CI 已落地；后续阶段按
+> [ROADMAP.md](./ROADMAP.md) 继续推进（阶段 1–9 待办）。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
 > - 工程采用 pnpm workspace 分包管理（[ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md)）
@@ -43,9 +45,9 @@
 
 完整细节见 [DESIGN_ARCH.md](./DESIGN_ARCH.md)。
 
-## 规划中的包结构（pnpm workspace）
+## 包结构（pnpm workspace）
 
-> 以下为规划布局，代码尚未创建，见 [ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md) 与 [ROADMAP.md](./ROADMAP.md) 阶段 0。
+> 六个包已按 [ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md) 建立骨架，各包的完整实现按 [ROADMAP.md](./ROADMAP.md) 分阶段落地。
 
 | 包 | 路径 | 职责 |
 |---|---|---|
@@ -69,9 +71,9 @@ pal / unicorn ──▶ （零依赖）
 
 硬边界：`pal` / `unicorn` 零依赖；`core` 以下不依赖 DOM 或浏览器 API；只有 `apps/web` 使用浏览器能力；依赖方向由 layering 测试连同 `package.json` 守卫。
 
-## 规划中的常用命令
+## 常用命令
 
-工程骨架（阶段 0）落地后，根脚本计划为：
+根脚本：
 
 ```bash
 pnpm install --frozen-lockfile
