@@ -157,6 +157,13 @@ describe("帧缓冲与 Guest 显存同步", () => {
       expect(region).toEqual({ x: 0, y: 0, width: 4, height: 3 });
       expect(fb.dirtyRegion).toBeUndefined();
       expect(fb.flush()).toBeUndefined();
+      expect(fb.takeCommittedRegion()).toEqual({
+        x: 0,
+        y: 0,
+        width: 4,
+        height: 3,
+      });
+      expect(fb.takeCommittedRegion()).toBeUndefined();
 
       const memory = bridge.cpu.readMemory(fb.baseAddress, fb.byteLength);
       const view = new DataView(memory.buffer, memory.byteOffset, memory.byteLength);

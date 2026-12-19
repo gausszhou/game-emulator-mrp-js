@@ -33,6 +33,7 @@ import {
   type ApiCallContext,
   type ApiReturnType,
   type GuestInvocationResult,
+  type InvokeGuestOptions,
 } from "@gausszhou/mrp-core";
 import { AudioService } from "./audio.ts";
 import {
@@ -121,6 +122,7 @@ export class MrpRuntime {
   #eventCallback: number | undefined;
   #timerResults: TimerDispatchResult[] | undefined;
   #timerInvokedAt = 0;
+  #timerCallbackOptions: InvokeGuestOptions | undefined;
   #disposed = false;
 
   constructor(options: MrpRuntimeOptions) {
@@ -188,15 +190,20 @@ export class MrpRuntime {
    * `now` 省略时读取时钟；周期定时器按 `now + intervalMs` 重排。
    * 回调以 `R0 = timerId` 调用，返回结果与触发时刻一并返回。
    */
-  pollTimers(now?: number): TimerDispatchResult[] {
+  pollTimers(
+    now?: number,
+    options: InvokeGuestOptions = {},
+  ): TimerDispatchResult[] {
     const results: TimerDispatchResult[] = [];
     const invokedAt = now ?? this.timers.now();
     this.#timerResults = results;
     this.#timerInvokedAt = invokedAt;
+    this.#timerCallbackOptions = options;
     try {
       this.timers.runDue(invokedAt);
     } finally {
       this.#timerResults = undefined;
+      this.#timerCallbackOptions = undefined;
     }
     return results;
   }
@@ -211,9 +218,10 @@ export class MrpRuntime {
     code: number,
     p1 = 0,
     p2 = 0,
+    options: InvokeGuestOptions = {},
   ): GuestInvocationResult | null {
     if (this.#eventCallback === undefined) return null;
-    return this.bridge.invokeGuest(this.#eventCallback, [code, p1, p2]);
+    return this.bridge.invokeGuest(this.#eventCallback, [code, p1, p2], options);
   }
 
   /** 把音频环形缓冲中的完整 PCM 采样交给宿主 AudioSink；返回送出的字节数。 */
@@ -338,10 +346,14 @@ export class MrpRuntime {
         if (!isValidCodeAddress(callbackPointer)) return -1;
         let timerId = 0;
         try {
-          timerId = this.timers.schedule(
-            delayMs,
-            () => {
-              const outcome = this.bridge.invokeGuest(callbackPointer, [timerId]);
+            timerId = this.timers.schedule(
+              delayMs,
+              () => {
+              const outcome = this.bridge.invokeGuest(
+                callbackPointer,
+                [timerId],
+                this.#timerCallbackOptions ?? {},
+              );
               this.#timerResults?.push({
                 timerId,
                 invokedAt: this.#timerInvokedAt,

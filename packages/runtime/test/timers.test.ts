@@ -165,4 +165,22 @@ describe("定时器队列", () => {
     expect(() => queue.takeDue(Number.NaN)).toThrow(RangeError);
     expect(queue.size).toBe(0);
   });
+
+  it("shift 整体平移未触发定时器的到期时刻（暂停 / 恢复）", () => {
+    const clock = new FakeClock(0);
+    const queue = new TimerQueue(clock);
+    queue.scheduleAt(10, () => undefined);
+    const periodic = queue.scheduleAt(20, () => undefined, { intervalMs: 5 });
+    expect(queue.shift(100)).toBe(2);
+    expect(queue.list().map((timer) => [timer.id, timer.dueAt])).toEqual([
+      [1, 110],
+      [periodic, 120],
+    ]);
+    expect(queue.takeDue(109)).toEqual([]);
+    expect(queue.takeDue(110).map((timer) => timer.id)).toEqual([1]);
+    expect(queue.shift(0)).toBe(1);
+    expect(() => queue.shift(Number.NaN)).toThrow(RangeError);
+    queue.clear();
+    expect(queue.shift(50)).toBe(0);
+  });
 });

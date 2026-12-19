@@ -91,6 +91,8 @@ export class VgaFrameBuffer {
 
   readonly #pixels: Uint16Array;
   #dirty: MutableDirtyRegion | undefined;
+  /** 自上次 takeCommittedRegion() 以来所有 flush() 提交区域的并集。 */
+  #committed: MutableDirtyRegion | undefined;
 
   constructor(cpu: UnicornCpu, options: FrameBufferOptions = {}) {
     const width = options.width ?? DEFAULT_SCREEN_WIDTH;
@@ -377,7 +379,33 @@ export class VgaFrameBuffer {
       }
     }
     this.#dirty = undefined;
+    if (this.#committed === undefined) {
+      this.#committed = { x0, y0, x1, y1 };
+    } else {
+      if (x0 < this.#committed.x0) this.#committed.x0 = x0;
+      if (y0 < this.#committed.y0) this.#committed.y0 = y0;
+      if (x1 > this.#committed.x1) this.#committed.x1 = x1;
+      if (y1 > this.#committed.y1) this.#committed.y1 = y1;
+    }
     return region;
+  }
+
+  /**
+   * 取出并清空自上次调用以来由 `flush()` 提交过的区域并集。
+   *
+   * 绘制 API 每次调用后都会立即 `flush()` 以保证 Guest 立刻读到显存；宿主帧循环
+   * 可用本方法汇总「这一帧内实际提交过的区域」用于上屏 / 诊断。
+   */
+  takeCommittedRegion(): DirtyRegion | undefined {
+    const committed = this.#committed;
+    if (committed === undefined) return undefined;
+    this.#committed = undefined;
+    return {
+      x: committed.x0,
+      y: committed.y0,
+      width: committed.x1 - committed.x0 + 1,
+      height: committed.y1 - committed.y0 + 1,
+    };
   }
 
   /** 当前本地镜像的副本（RGB565，行优先）。 */

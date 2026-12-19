@@ -32,7 +32,12 @@ export interface DueTimer extends TimerInfo {
   readonly callback: () => void;
 }
 
-interface TimerEntry extends DueTimer {
+interface TimerEntry {
+  readonly id: number;
+  dueAt: number;
+  readonly intervalMs: number;
+  readonly label?: string;
+  readonly callback: () => void;
   /** 插入 / 重排顺序，用于同一时刻的稳定排序。 */
   readonly order: number;
 }
@@ -128,6 +133,21 @@ export class TimerQueue {
     const count = this.#entries.length;
     this.#entries.length = 0;
     return count;
+  }
+
+  /**
+   * 把所有已排定定时器的 `dueAt` 平移 `offsetMs` 毫秒（用于暂停 / 恢复时
+   * 抵消暂停期间流逝的时钟，避免恢复后一次性触发大量积压回调）。
+   *
+   * 仅平移队列中尚未触发的条目；返回被平移的条目数。
+   */
+  shift(offsetMs: number): number {
+    assertFiniteNumber(offsetMs, "offsetMs");
+    if (this.#entries.length === 0) return 0;
+    for (const entry of this.#entries) {
+      entry.dueAt += offsetMs;
+    }
+    return this.#entries.length;
   }
 
   /**
