@@ -11,3 +11,4 @@
 
 export * from "./heap.ts";
 export * from "./framebuffer.ts";
+export * from "./timers.ts";
