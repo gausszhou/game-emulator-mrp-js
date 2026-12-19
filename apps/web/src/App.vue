@@ -65,6 +65,7 @@ const notice = ref<string | null>(null);
 const audioEnabled = ref(true);
 const audioStats = shallowRef<WebAudioSinkStats | null>(null);
 const online = ref(true);
+const fps = ref(0);
 const library = ref<SampleSummary[]>([]);
 const libraryBackend = ref<SampleStore["backend"]>("memory");
 const busy = ref(false);
@@ -95,6 +96,8 @@ let lastTickAt: number | undefined;
 let resizeObserver: ResizeObserver | null = null;
 let audioSink: WebAudioSink | null = null;
 let audioStatsTimer: number | undefined;
+let fpsLastAt = 0;
+let fpsLastFrameCount = 0;
 const ZOOM_LEVELS = [0.5, 1, 2, 3] as const;
 
 const stateLabel = computed(() => {
@@ -287,6 +290,9 @@ async function loadBytes(
     screenHeight.value = result.height;
     status.value = result.state;
     frameCount.value = 0;
+    fps.value = 0;
+    fpsLastAt = 0;
+    fpsLastFrameCount = 0;
     lastPixels.value = null;
     lastTickAt = undefined;
     hasLoaded.value = true;
@@ -512,6 +518,19 @@ function refreshAudioStats(): void {
   if (audioSink === null) return;
   audioSink.requestStats();
   audioStats.value = audioSink.getStats();
+  const now = performance.now();
+  if (fpsLastAt === 0) {
+    fpsLastAt = now;
+    fpsLastFrameCount = frameCount.value;
+  } else {
+    const elapsed = now - fpsLastAt;
+    if (elapsed >= 400) {
+      const delta = Math.max(0, frameCount.value - fpsLastFrameCount);
+      fps.value = delta / (elapsed / 1000);
+      fpsLastFrameCount = frameCount.value;
+      fpsLastAt = now;
+    }
+  }
 }
 
 function onAudioEnabledChange(): void {
@@ -676,6 +695,7 @@ onBeforeUnmount(() => {
           {{ stateLabel }}
         </span>
         <span class="meta" data-testid="frame-count">帧 {{ frameCount }}</span>
+        <span class="meta" data-testid="fps">FPS {{ fps.toFixed(0) }}</span>
         <span class="meta">{{ screenWidth }}×{{ screenHeight }}</span>
         <span class="meta" data-testid="backend">样本库：{{ backendLabel }}</span>
         <span v-if="loadedName" class="meta" data-testid="loaded-name">{{ loadedName }}</span>

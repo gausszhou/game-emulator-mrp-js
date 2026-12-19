@@ -32,6 +32,29 @@ const snapshot = {
   thumb: false,
 };
 
+const apiTrace = {
+  totalCalls: 3,
+  knownCalls: 2,
+  unknownCalls: 1,
+  failedCalls: 1,
+  droppedRecords: 0,
+  usage: [
+    {
+      name: "mr_clearScreen",
+      calls: 2,
+      failed: 1,
+      lastSequence: 2,
+      lastResult: 0,
+    },
+  ],
+  unknownApis: [
+    { address: 0x0001_0080, index: 32, calls: 1, firstSequence: 3, lastSequence: 3 },
+  ],
+  failures: [
+    { name: "mr_clearScreen", message: "boom", count: 1, lastSequence: 2 },
+  ],
+};
+
 describe("formatDiagnosticsReport", () => {
   it("输出状态、故障、寄存器、API 调用、堆泄漏与 Socket", () => {
     const diagnostics: SessionDiagnostics = {
@@ -91,6 +114,7 @@ describe("formatDiagnosticsReport", () => {
       ],
       snapshot,
       guestCallStack: [0x0010_1004, 0x0010_0200],
+      apiTrace,
       fault: {
         kind: "guest-fault",
         message: "访存失败",
@@ -116,6 +140,10 @@ describe("formatDiagnosticsReport", () => {
     expect(text).toContain("pc=0x00101000 mode=arm lr=0x0001ffff sp=0x01000000 cpsr=0x400001d3");
     expect(text).toContain("r0=0x00001234");
     expect(text).toContain("--- 疑似调用栈（栈上指向代码段的返回地址，2 个）---");
+    expect(text).toContain("--- API 黑盒追踪（聚合）---");
+    expect(text).toContain("总调用: 3（已知 API 2 / 缺失未注册跳板 1 / 失败 1）");
+    expect(text).toContain("trampoline[32] @ 0x00010080: 调用 1 次");
+    expect(text).toContain("mr_clearScreen: boom（1 次，最近 #2）");
     expect(text).toContain("0x00101004");
     expect(text).toContain("0x00100200");
     expect(text).toContain("#1 mr_clearScreen(0x0000001f) -> 0x00000000");
@@ -137,6 +165,16 @@ describe("formatDiagnosticsReport", () => {
       sockets: [],
       snapshot,
       guestCallStack: [],
+      apiTrace: {
+        totalCalls: 0,
+        knownCalls: 0,
+        unknownCalls: 0,
+        failedCalls: 0,
+        droppedRecords: 0,
+        usage: [],
+        unknownApis: [],
+        failures: [],
+      },
       fault: undefined,
       modules: { main: "main.bin", extensions: [] },
     };

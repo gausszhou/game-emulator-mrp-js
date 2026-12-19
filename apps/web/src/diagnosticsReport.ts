@@ -13,6 +13,7 @@ import type {
   SessionDiagnostics,
   SessionFault,
 } from "@gausszhou/mrp";
+import { formatApiTraceReport } from "@gausszhou/mrp";
 
 function hex(value: number): string {
   return `0x${(value >>> 0).toString(16).padStart(8, "0")}`;
@@ -76,6 +77,10 @@ export function formatDiagnosticsReport(diagnostics: SessionDiagnostics): string
       );
     }
   }
+  lines.push("");
+
+  lines.push("--- API 黑盒追踪（聚合）---");
+  lines.push(formatApiTraceReport(diagnostics.apiTrace));
   lines.push("");
 
   lines.push(
