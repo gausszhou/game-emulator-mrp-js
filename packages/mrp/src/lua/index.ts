@@ -10,3 +10,4 @@ export * from "./chunk.ts";
 export * from "./value.ts";
 export * from "./vm.ts";
 export * from "./stdlib.ts";
+export * from "./firmware.ts";
