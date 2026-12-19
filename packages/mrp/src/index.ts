@@ -20,3 +20,4 @@ export * from "./lua/value.ts";
 export * from "./lua/vm.ts";
 export * from "./lua/stdlib.ts";
 export * from "./lua/firmware.ts";
+export * from "./realExt.ts";

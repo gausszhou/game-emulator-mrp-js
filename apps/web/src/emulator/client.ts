@@ -161,8 +161,8 @@ export class LocalEmulatorClient implements EmulatorClient {
     return {
       width: session.runtime.framebuffer.width,
       height: session.runtime.framebuffer.height,
-      mainName: session.loader.main?.name ?? null,
-      extensions: session.loader.extensions.map((extension) => extension.name),
+      mainName: session.modules.main ?? null,
+      extensions: [...session.modules.extensions],
       state: state.state,
       ...(state.fault !== undefined ? { fault: state.fault } : {}),
     };

@@ -11,3 +11,4 @@ export * from "./value.ts";
 export * from "./vm.ts";
 export * from "./stdlib.ts";
 export * from "./firmware.ts";
+export * from "../realExt.ts";

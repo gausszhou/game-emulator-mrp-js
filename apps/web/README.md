@@ -15,6 +15,10 @@ MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允�
   Ctrl+= / Ctrl+- 缩放）。
 - **样本库**：`storage.ts` 按 OPFS → IndexedDB → 内存自动降级；支持文件选择与拖放
   导入 `.mrp`、保存 / 加载 / 删除。
+- **Lua / 真实 `.ext` ABI 会话**：`MrpSession` 对真实 `start.mr` 选择 Lua 路径并创建
+  真实 `.ext` 后端（ADR-0013）；当前真实扩展的绘制 / 输入 / 音频尚未桥接到会话
+  `runtime`，Web 画布仍显示合成空闲帧缓冲（空白），真实 ABI 的加载 / 调用 / 定时器
+  计数可在 `diagnostics().lua` 中查看。
 - **模拟器 Worker**：`emulator/protocol.ts` 消息协议、`sessionHost.ts` 纯逻辑
   Worker 协议处理、`session.worker.ts` Worker 入口、`emulator/client.ts` 的
   `WorkerEmulatorClient` / `LocalEmulatorClient`；帧像素以 RGBA `ArrayBuffer` 转移，

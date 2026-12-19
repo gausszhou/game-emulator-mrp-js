@@ -58,6 +58,8 @@ import {
   type NetworkEvent,
 } from "@gausszhou/mrp-runtime";
 import { ApiTracer, type ApiTraceReport } from "./apiTracer.ts";
+import { LuaBudgetError } from "./lua/value.ts";
+import { LuaSessionBackend, type LuaSessionDiagnostics } from "./lua/sessionBackend.ts";
 
 /** 会话状态机。 */
 export type SessionState = "ready" | "running" | "paused" | "stopped" | "faulted";
@@ -121,6 +123,16 @@ export interface MrpFrameResult {
   readonly budgetExceeded: boolean;
   /** 仅在发生故障的帧存在。 */
   readonly fault?: SessionFault;
+  /** Lua / 真实 ABI 路径：本帧是否触发扩展定时器回调。 */
+  readonly extensionTimerFired?: boolean;
+  /** Lua / 真实 ABI 路径：本帧是否触发 Lua 固件定时器。 */
+  readonly firmwareTimerFired?: boolean;
+}
+
+/** 会话当前主程序与扩展模块信息；两条路径共用。 */
+export interface MrpSessionModules {
+  readonly main: string | undefined;
+  readonly extensions: readonly string[];
 }
 
 export interface SessionDiagnostics {
@@ -138,10 +150,9 @@ export interface SessionDiagnostics {
   /** API 黑盒追踪聚合（缺失未注册跳板 / 失败调用 / 使用统计）。 */
   readonly apiTrace: ApiTraceReport;
   readonly fault: SessionFault | undefined;
-  readonly modules: {
-    readonly main: string | undefined;
-    readonly extensions: readonly string[];
-  };
+  readonly modules: MrpSessionModules;
+  /** Lua / 真实 ABI 路径的额外诊断；合成 ARM 路径不提供。 */
+  readonly lua?: LuaSessionDiagnostics;
 }
 
 export interface MrpSessionOptions {
@@ -336,6 +347,41 @@ export function encodeInputEvent(event: InputEvent): {
   }
 }
 
+function emptyRegisterSnapshot(): RegisterSnapshot {
+  return {
+    r0: 0,
+    r1: 0,
+    r2: 0,
+    r3: 0,
+    r4: 0,
+    r5: 0,
+    r6: 0,
+    r7: 0,
+    r8: 0,
+    r9: 0,
+    r10: 0,
+    r11: 0,
+    r12: 0,
+    sp: 0,
+    lr: 0,
+    pc: 0,
+    cpsr: 0,
+    mode: "arm",
+    thumb: false,
+  };
+}
+
+function isLuaStartPackage(pkg: MrpPackage): boolean {
+  let hasStartMr = false;
+  let hasArmMain = false;
+  for (const entry of pkg.entries) {
+    const name = entry.name.toLowerCase();
+    if (name === "start.mr") hasStartMr = true;
+    if (name === "main.bin" || name === "main.ext") hasArmMain = true;
+  }
+  return hasStartMr && !hasArmMain;
+}
+
 export class MrpSession {
   readonly bridge: AbiBridge;
   readonly runtime: MrpRuntime;
@@ -352,6 +398,7 @@ export class MrpSession {
   readonly #maxEventsPerFrame: number;
   readonly #onFrame: ((frame: MrpFrameResult) => void) | undefined;
   readonly #autoDrive: boolean;
+  readonly #lua: LuaSessionBackend | undefined;
 
   #state: SessionState = "ready";
   #fault: SessionFault | undefined;
@@ -373,6 +420,7 @@ export class MrpSession {
     loader: MrpModuleLoader,
     clock: Clock,
     tracer: ApiTracer,
+    lua: LuaSessionBackend | undefined,
   ) {
     this.package = packageValue;
     this.bridge = bridge;
@@ -405,6 +453,7 @@ export class MrpSession {
     }
     this.#onFrame = options.onFrame;
     this.#autoDrive = options.autoDrive === true;
+    this.#lua = lua;
   }
 
   /**
@@ -445,6 +494,7 @@ export class MrpSession {
       onApiCall: (record) => tracer.record(record),
     });
     let runtime: MrpRuntime | undefined;
+    let luaBackend: LuaSessionBackend | undefined;
     try {
       runtime = new MrpRuntime({
         bridge,
@@ -462,10 +512,27 @@ export class MrpSession {
           : {}),
       });
       const loader = new MrpModuleLoader(bridge, packageValue);
-      const main = await loader.loadMain();
-      for (const entry of packageValue.entries) {
-        if (/\.ext$/i.test(entry.name) && entry.name !== main.name) {
-          await loader.loadExtension(entry.name);
+      if (isLuaStartPackage(packageValue)) {
+        luaBackend = await LuaSessionBackend.create({
+          package: packageValue,
+          ...(options.packageBytes !== undefined
+            ? { packageBytes: options.packageBytes }
+            : {}),
+          clock: () => clock.now(),
+          instructionBudget:
+            options.frameInstructionBudget ?? DEFAULT_FRAME_INSTRUCTION_BUDGET,
+          width: options.width ?? (packageValue.header.screenWidth || 240),
+          height: options.height ?? (packageValue.header.screenHeight || 320),
+          diagnosticsLimit:
+            options.diagnosticsLimit ?? DEFAULT_DIAGNOSTICS_LIMIT,
+          onApiRecord: (record) => tracer.record(record),
+        });
+      } else {
+        const main = await loader.loadMain();
+        for (const entry of packageValue.entries) {
+          if (/\.ext$/i.test(entry.name) && entry.name !== main.name) {
+            await loader.loadExtension(entry.name);
+          }
         }
       }
       return new MrpSession(
@@ -476,8 +543,10 @@ export class MrpSession {
         loader,
         clock,
         tracer,
+        luaBackend,
       );
     } catch (error) {
+      luaBackend?.dispose();
       runtime?.dispose();
       if (!bridge.closed) {
         try {
@@ -507,11 +576,21 @@ export class MrpSession {
     return this.#driving;
   }
 
+  /** 当前主程序与扩展模块信息；合成与 Lua 路径共用。 */
+  get modules(): MrpSessionModules {
+    if (this.#lua !== undefined) return this.#lua.modules;
+    return {
+      main: this.loader.main?.name,
+      extensions: this.loader.extensions.map((extension) => extension.name),
+    };
+  }
+
   get exited(): boolean {
-    return this.runtime.exited;
+    return this.#lua !== undefined ? this.#lua.exited : this.runtime.exited;
   }
 
   get exitCode(): number | undefined {
+    if (this.#lua !== undefined) return this.#lua.exited ? 0 : undefined;
     return this.runtime.exitCode;
   }
 
@@ -544,6 +623,10 @@ export class MrpSession {
     this.#pausedAt = undefined;
     this.#inputQueue = [];
     this.#state = "running";
+    if (this.#lua !== undefined) {
+      this.#startLua();
+      return;
+    }
     try {
       const run = this.loader.startMain({
         instructionBudget: this.#frameInstructionBudget,
@@ -597,6 +680,7 @@ export class MrpSession {
     const pausedFor = Math.max(0, now - (this.#pausedAt ?? now));
     if (pausedFor > 0) {
       this.runtime.timers.shift(pausedFor);
+      this.#lua?.shiftTimers(pausedFor);
       if (this.#lastFrameAt !== undefined) {
         this.#lastFrameAt += pausedFor;
       }
@@ -630,6 +714,9 @@ export class MrpSession {
         : Math.max(0, timestamp - this.#lastFrameAt);
     this.#lastFrameAt = timestamp;
     const frame = ++this.#frameCount;
+    if (this.#lua !== undefined) {
+      return this.#stepLua(timestamp, deltaMs, frame);
+    }
     const timers: TimerDispatchResult[] = [];
     const inputs: InputDispatchResult[] = [];
     const queuedEvents: QueuedGuestCallOutcome[] = [];
@@ -797,12 +884,14 @@ export class MrpSession {
     this.#inputQueue = [];
     this.#pausedAt = undefined;
     this.runtime.timers.clear();
+    this.#lua?.stop();
     this.#state = "stopped";
   }
 
   /** 取诊断报告（API 调用日志、堆泄漏、定时器 / Socket、寄存器快照与故障）。 */
   diagnostics(): SessionDiagnostics {
     this.#assertNotDisposed("diagnostics");
+    if (this.#lua !== undefined) return this.#luaDiagnostics();
     const snapshot = captureRegisterSnapshot(this.bridge.cpu);
     return {
       state: this.#state,
@@ -817,10 +906,7 @@ export class MrpSession {
       guestCallStack: scanGuestCallStack(this.bridge.cpu, snapshot.sp),
       apiTrace: this.tracer.report(),
       fault: this.#fault,
-      modules: {
-        main: this.loader.main?.name,
-        extensions: this.loader.extensions.map((extension) => extension.name),
-      },
+      modules: this.modules,
     };
   }
 
@@ -833,9 +919,13 @@ export class MrpSession {
     this.#cancelDriveHandle();
     this.#state = "stopped";
     try {
-      this.runtime.dispose();
+      this.#lua?.dispose();
     } finally {
-      if (!this.bridge.closed) this.bridge.close();
+      try {
+        this.runtime.dispose();
+      } finally {
+        if (!this.bridge.closed) this.bridge.close();
+      }
     }
   }
 
@@ -899,6 +989,156 @@ export class MrpSession {
     return true;
   }
 
+  #startLua(): void {
+    const lua = this.#lua;
+    if (lua === undefined) return;
+    try {
+      lua.start();
+    } catch (error) {
+      if (lua.exited) {
+        this.#state = "stopped";
+        return;
+      }
+      this.#recordLuaError(error);
+      return;
+    }
+    if (lua.exited) {
+      this.#state = "stopped";
+      return;
+    }
+    this.#lastFrameAt = this.clock.now();
+    this.#state = "running";
+    this.runtime.framebuffer.takeCommittedRegion();
+    if (this.#autoDrive) this.startDriving();
+  }
+
+  #stepLua(timestamp: number, deltaMs: number, frame: number): MrpFrameResult {
+    const lua = this.#lua;
+    if (lua === undefined) {
+      return this.#luaFrame(frame, timestamp, deltaMs, {
+        firmwareTimer: false,
+        extensionTimer: false,
+      });
+    }
+    const pending = this.#inputQueue.splice(0);
+    const inputs: InputDispatchResult[] = pending.map((event) => ({ event, outcome: null }));
+    let firmwareTimer = false;
+    let extensionTimer = false;
+    try {
+      const result = lua.poll(timestamp);
+      firmwareTimer = result.firmwareTimer;
+      extensionTimer = result.extensionTimer;
+    } catch (error) {
+      if (lua.exited) {
+        this.#state = "stopped";
+        return this.#luaFrame(frame, timestamp, deltaMs, {
+          firmwareTimer,
+          extensionTimer,
+          inputs,
+        });
+      }
+      this.#recordLuaError(error);
+      return this.#luaFrame(frame, timestamp, deltaMs, {
+        firmwareTimer,
+        extensionTimer,
+        inputs,
+        fault: this.#fault,
+      });
+    }
+    if (lua.exited) this.#state = "stopped";
+    return this.#luaFrame(frame, timestamp, deltaMs, {
+      firmwareTimer,
+      extensionTimer,
+      inputs,
+    });
+  }
+
+  #luaFrame(
+    frame: number,
+    timestamp: number,
+    deltaMs: number,
+    options: {
+      readonly firmwareTimer: boolean;
+      readonly extensionTimer: boolean;
+      readonly inputs?: readonly InputDispatchResult[];
+      readonly fault?: SessionFault;
+    },
+  ): MrpFrameResult {
+    return {
+      frame,
+      now: timestamp,
+      deltaMs,
+      timers: [],
+      inputs: options.inputs ?? [],
+      queuedEvents: [],
+      networkPolled: false,
+      networkEvents: [],
+      dirtyRegion: undefined,
+      audioBytes: 0,
+      budgetExceeded: options.fault?.kind === "budget",
+      ...(options.fault !== undefined ? { fault: options.fault } : {}),
+      extensionTimerFired: options.extensionTimer,
+      firmwareTimerFired: options.firmwareTimer,
+    };
+  }
+
+  #recordLuaError(error: unknown): void {
+    let snapshot: RegisterSnapshot;
+    try {
+      snapshot = captureRegisterSnapshot(this.#lua!.realExt.cpu);
+    } catch {
+      snapshot = emptyRegisterSnapshot();
+    }
+    if (error instanceof LuaBudgetError) {
+      this.#fault = {
+        kind: "budget",
+        message: `${error.message}（预算 ${this.#frameInstructionBudget} 条指令）`,
+        codeName: "MRP_ERR_BUDGET",
+        pc: snapshot.pc,
+        mode: snapshot.mode,
+        snapshot,
+      };
+    } else {
+      this.#fault = {
+        kind: "guest-fault",
+        message: error instanceof Error ? error.message : String(error),
+        codeName: error instanceof Error ? error.name : "LUA_ERROR",
+        pc: snapshot.pc,
+        mode: snapshot.mode,
+        snapshot,
+      };
+    }
+    this.#state = "faulted";
+  }
+
+  #luaDiagnostics(): SessionDiagnostics {
+    const lua = this.#lua!;
+    let snapshot: RegisterSnapshot;
+    try {
+      snapshot = captureRegisterSnapshot(lua.realExt.cpu);
+    } catch {
+      snapshot = emptyRegisterSnapshot();
+    }
+    const info = lua.diagnostics();
+    return {
+      state: this.#state,
+      frameCount: this.#frameCount,
+      exited: this.exited,
+      exitCode: this.exitCode,
+      recentCalls: lua.recentCalls,
+      heapLeaks: [],
+      timersPending:
+        (lua.extensionTimerRunning ? 1 : 0) + (lua.firmwareTimerRunning ? 1 : 0),
+      sockets: [],
+      snapshot,
+      guestCallStack: [],
+      apiTrace: this.tracer.report(),
+      fault: this.#fault,
+      modules: this.modules,
+      lua: info,
+    };
+  }
+
   #recordBudgetFault(
     phase: string,
     pc: number,
@@ -960,27 +1200,7 @@ export class MrpSession {
     try {
       snapshot = captureRegisterSnapshot(this.bridge.cpu);
     } catch {
-      snapshot = {
-        r0: 0,
-        r1: 0,
-        r2: 0,
-        r3: 0,
-        r4: 0,
-        r5: 0,
-        r6: 0,
-        r7: 0,
-        r8: 0,
-        r9: 0,
-        r10: 0,
-        r11: 0,
-        r12: 0,
-        sp: 0,
-        lr: 0,
-        pc: 0,
-        cpsr: 0,
-        mode: "arm",
-        thumb: false,
-      };
+      snapshot = emptyRegisterSnapshot();
     }
     this.#fault = {
       kind: "internal",

@@ -4,6 +4,8 @@
 
 accepted
 
+> 现状修订：真实 `.ext` 150 槽 ABI 与 `MrpSession` Lua 路径已由 [ADR-0013](./0013-real-ext-abi-runtime.md) 实现，`pnpm e2e:real` 不再因 `UNSUPPORTED_START_MR` 阻塞；本文关于双路径与隔离的决策仍有效，真实绘制 / 输入 / Web 显存桥接仍未完成。
+
 ## 背景
 
 真实 MRP 样本的主程序 `start.mr` 以 `\x1bMRP` 开头，不是 ARM 代码，而是

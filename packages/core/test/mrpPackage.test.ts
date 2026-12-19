@@ -95,6 +95,15 @@ describe("MRP 包解析", () => {
     expect(pkg.blocks.map((block) => block.compressed)).toEqual([true, true, false, true]);
   });
 
+  it("rawBytes 返回与输入等价的原始包副本", () => {
+    const { bytes: raw } = samplePackage();
+    const pkg = parseMrp(raw);
+    const copy = pkg.rawBytes();
+    expect(Array.from(copy)).toEqual(Array.from(raw));
+    copy[0] = 0;
+    expect(pkg.rawBytes()[0]).toBe(raw[0]);
+  });
+
   it("读取内部资源并自动解压 gzip，支持原始字节与流式读取", async () => {
     const { bytes: raw, entryOffsets } = samplePackage();
     const pkg = parseMrp(raw);

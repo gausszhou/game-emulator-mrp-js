@@ -34,6 +34,10 @@ import {
   type LuaValue,
 } from "./value.ts";
 import type { LuaVm } from "./vm.ts";
+import {
+  bytesToLuaString as bytesToString,
+  luaStringToBytes as stringToBytes,
+} from "./byteString.ts";
 
 export const MYTHROAD_EXIT_MESSAGE = "Exiting...";
 
@@ -87,11 +91,20 @@ export interface MythroadExtensionInput {
  * 宿主注入点，Lua 启动脚本可据此完成 `_strCom(800/801)` 流程。
  */
 export interface MythroadExtensionBridge {
-  readonly loadExtension?: (bytes: Uint8Array, code: number) => number;
+  readonly loadExtension?: (
+    input: MythroadExtensionInput,
+    code: number,
+  ) => number;
   readonly callExtension?: (
     input: MythroadExtensionInput,
     code: number,
   ) => MythroadExtensionCall;
+}
+
+/** 字符串指针登记 / 解析端口；真实 `.ext` 模式用 guest 内存实现。 */
+export interface MythroadPointerStore {
+  register(bytes: Uint8Array): number;
+  resolve(pointer: number, length?: number): Uint8Array | undefined;
 }
 
 export type MythroadDrawCommand =
@@ -174,6 +187,8 @@ export interface MythroadFirmwareOptions {
   readonly sysinfo?: Partial<MythroadSysInfo>;
   readonly filesystem?: MythroadFileSystem;
   readonly extensions?: MythroadExtensionBridge;
+  /** 可选的 guest 指针存储；缺省使用有界的内存登记表。 */
+  readonly pointerStore?: MythroadPointerStore;
   /** 单调时钟（毫秒），用于 `_com(1)`、`TimerStart` 与 uptime。默认 `Date.now()`。 */
   readonly clock?: () => number;
   /** `GetDatetime` 的日期来源；默认 `new Date()`。 */
@@ -219,24 +234,6 @@ function native(
   implementation: (vm: LuaVm, args: readonly LuaValue[]) => LuaValue[] | LuaValue | void,
 ): LuaNativeFunction {
   return new LuaNativeFunction(name, implementation);
-}
-
-function stringToBytes(text: string): Uint8Array {
-  const bytes = new Uint8Array(text.length);
-  for (let index = 0; index < text.length; index += 1) {
-    bytes[index] = text.charCodeAt(index) & 0xff;
-  }
-  return bytes;
-}
-
-function bytesToString(bytes: Uint8Array): string {
-  let result = "";
-  const chunkSize = 8192;
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    const chunk = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length));
-    result += String.fromCharCode(...chunk);
-  }
-  return result;
 }
 
 function numberArg(vm: LuaVm, args: readonly LuaValue[], index: number, fallback = 0): number {
@@ -680,6 +677,9 @@ export class MythroadFirmware {
     if (!(bytes instanceof Uint8Array)) {
       throw new TypeError("registerBytes 需要 Uint8Array");
     }
+    if (this.#options.pointerStore !== undefined) {
+      return this.#options.pointerStore.register(bytes);
+    }
     if (this.#pointers.size >= this.#maxRegisteredPointers) {
       throw new LuaError("字符串指针区已满");
     }
@@ -699,6 +699,9 @@ export class MythroadFirmware {
 
   /** 解析 `string.subV` / `string.unpack` 产出的指针令牌。 */
   resolveBytes(pointer: number, length?: number): Uint8Array | undefined {
+    if (this.#options.pointerStore !== undefined) {
+      return this.#options.pointerStore.resolve(pointer, length);
+    }
     const registered = this.#pointers.get(pointer >>> 0);
     if (registered === undefined) return undefined;
     if (length === undefined) return registered;
@@ -720,6 +723,20 @@ export class MythroadFirmware {
     if (!isLuaFunction(callback)) return false;
     this.vm.call(callback, []);
     return true;
+  }
+
+  /** 暂停/恢复时平移单个 Lua 定时器到期时刻。 */
+  shiftTimer(deltaMs: number): void {
+    if (!Number.isFinite(deltaMs) || deltaMs <= 0) return;
+    if (this.#timerRunning && this.#timerDueAt !== undefined) {
+      this.#timerDueAt += deltaMs;
+    }
+  }
+
+  /** 停止 Lua 定时器（会话 stop）。 */
+  stopTimer(): void {
+    this.#timerRunning = false;
+    this.#timerDueAt = undefined;
   }
 
   #installStringExtensions(): void {
@@ -1238,36 +1255,26 @@ export class MythroadFirmware {
       case 800:
       case 802: {
         const loadCode = numberArg(this.vm, args, 2, 0);
-        const bytes = this.#strComBytes(args[1], code);
+        const input = this.#strComInput(args[1], code);
         const result =
-          this.#options.extensions?.loadExtension?.(bytes, loadCode) ?? -1;
+          this.#options.extensions?.loadExtension?.(input, loadCode) ?? -1;
         return [luaNumber(result)];
       }
       case 801: {
         const callCode = numberArg(this.vm, args, 2, 0);
         const input = this.#strComInput(args[1], code);
-        const call = this.#options.extensions?.callExtension;
-        if (call === undefined) {
+        const extensions = this.#options.extensions;
+        if (extensions?.callExtension === undefined) {
           throw new LuaError(
             `Mythroad 扩展调用桥尚未实现（_strCom 801 code=${callCode}）`,
           );
         }
-        const result = call(input, callCode);
+        const result = extensions.callExtension(input, callCode);
         return [bytesToString(result.output ?? new Uint8Array(0)), luaNumber(result.returnValue)];
       }
       default:
         return [luaNumber(0)];
     }
-  }
-
-  #strComBytes(value: LuaValue, code: number): Uint8Array {
-    const input = this.#strComInput(value, code);
-    if (input.bytes === undefined) {
-      throw new LuaError(
-        `_strCom(${code}): 无法解析指针 0x${((input.pointer ?? 0) >>> 0).toString(16)}`,
-      );
-    }
-    return input.bytes;
   }
 
   #strComInput(value: LuaValue, code: number): MythroadExtensionInput {

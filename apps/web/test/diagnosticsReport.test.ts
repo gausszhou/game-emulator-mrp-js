@@ -56,6 +56,43 @@ const apiTrace = {
 };
 
 describe("formatDiagnosticsReport", () => {
+  it("Lua / 真实 ABI 路径输出真实扩展计数与扩展输出", () => {
+    const diagnostics: SessionDiagnostics = {
+      state: "running",
+      frameCount: 120,
+      exited: false,
+      exitCode: undefined,
+      recentCalls: [],
+      heapLeaks: [],
+      timersPending: 1,
+      sockets: [],
+      snapshot,
+      guestCallStack: [],
+      apiTrace,
+      fault: undefined,
+      modules: { main: "start.mr", extensions: ["mrc_loader.ext", "cfunction.ext"] },
+      lua: {
+        vmInstructions: 93,
+        extensionImageLoads: 2,
+        extensionGuestCalls: 46,
+        extensionTimerRunning: true,
+        firmwareTimerRunning: false,
+        printedOutput: ["MEM-I:total:8388608", "cert error 25"],
+        main: "start.mr",
+        extensions: ["mrc_loader.ext", "cfunction.ext"],
+      },
+    };
+    const text = formatDiagnosticsReport(diagnostics);
+    expect(text).toContain("主程序: start.mr");
+    expect(text).toContain("--- Lua / 真实 ABI ---");
+    expect(text).toContain("Lua 指令: 93");
+    expect(text).toContain("真实扩展加载: 2");
+    expect(text).toContain("真实扩展调用: 46");
+    expect(text).toContain("扩展定时器: 运行");
+    expect(text).toContain("--- 扩展输出 ---");
+    expect(text).toContain("MEM-I:total:8388608");
+  });
+
   it("输出状态、故障、寄存器、API 调用、堆泄漏与 Socket", () => {
     const diagnostics: SessionDiagnostics = {
       state: "faulted",

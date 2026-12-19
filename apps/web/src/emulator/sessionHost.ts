@@ -234,8 +234,8 @@ export class SessionWorkerHost {
     const info: LoadedInfo = {
       width: session.runtime.framebuffer.width,
       height: session.runtime.framebuffer.height,
-      mainName: session.loader.main?.name ?? null,
-      extensions: session.loader.extensions.map((extension) => extension.name),
+      mainName: session.modules.main ?? null,
+      extensions: [...session.modules.extensions],
     };
     this.#post({
       type: "loaded",

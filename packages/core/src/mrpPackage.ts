@@ -512,6 +512,11 @@ export class MrpPackage {
   async readEntry(name: string): Promise<Uint8Array> {
     return collectChunks(this.streamEntry(name));
   }
+
+  /** 返回完整原始 `.mrp` 字节副本（供真实 ABI / 宿主重新读取包文件）。 */
+  rawBytes(): Uint8Array {
+    return new Uint8Array(this.#data);
+  }
 }
 
 export function parseMrp(bytes: Uint8Array): MrpPackage {

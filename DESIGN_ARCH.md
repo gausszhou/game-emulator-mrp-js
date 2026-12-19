@@ -225,10 +225,13 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 
 - **真实样本格式发现**：公开 MRP 样本的 `start.mr` 是 Mythroad Lua 字节码（`\x1bMRP` 头 + Lua
   符号），`cfunction.ext` 是 `MRPGCMAP` + ARM 原生扩展；主程序不是 ARM 代码。加载器在
-  无 `main.bin`/`main.ext` 但存在 `start.mr` 时返回 `MrpLoadError("UNSUPPORTED_START_MR")`，
+  无 `main.bin`/`main.ext` 但存在 `start.mr` 时返回 `MrpLoadError("UNSUPPORTED_START_MR")`
+  （独立使用加载器时；`MrpSession` 会在此之前选择 Lua 路径，见 ADR-0013），
   不再误把 `cfunction.ext` 当主程序；已实现 Mythroad Lua 5.0 chunk 解析、VM、基础
-  标准库与固件 API 层（见下文与 [ADR-0012](./adr/0012-mythroad-lua50-runtime.md)），
-  真实 `.ext` 桥接尚未实现，Lua 路径尚未接入 `MrpSession`；
+  标准库与固件 API 层（见下文与 [ADR-0012](./adr/0012-mythroad-lua50-runtime.md)）；
+  后续真实 `.ext` 150 槽 ABI 与 `MrpSession` Lua 路径已由
+  [ADR-0013](./adr/0013-real-ext-abi-runtime.md) 接入，真实绘制 / 输入 / Web 显存
+  桥接仍未完成；
 - **黑盒追踪**：`ApiTracer` 常驻 `AbiBridge.onApiCall`，有界聚合未知跳板调用、失败调用与
   API 使用统计，`session.tracer` / `diagnostics().apiTrace` / 诊断报告 / `pnpm trace:mrp`
   可读输出；未知跳板调用直接作为「缺失 API」证据；
@@ -264,7 +267,9 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - `MrpPackage` 允许重复条目名，查询按后项覆盖前项并给出警告（原 `DUPLICATE_ENTRY`
   拒绝逻辑移除）；
 - 新增 `pnpm e2e:real` 本地真实样本端到端 CLI：结构诊断 → 会话创建 / 启动 / 逐帧；
-  当前 PvZ 在 create 阶段因 `UNSUPPORTED_START_MR` 返回退出码 3（Lua 字节码运行层缺失）。
+  ADR-0013 后 PvZ 走 Lua + 真实 `.ext` ABI 路径，`start.mr` 执行 93 条 Lua 指令、真实
+  扩展 code 0/6 加载完成、40ms 扩展定时器在 120 帧内运行，CLI 退出码 0；真实绘制 /
+  输入 / 音频槽与 Web 显存桥接仍待实现，不应把该结果等同于「可交互画面」。
 
 **Mythroad Lua 5.0 运行时**（[ADR-0012](./adr/0012-mythroad-lua50-runtime.md)）：
 
@@ -278,10 +283,29 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   `_error` / `Exit`、单定时器、`file`、绘制 DrawCommand 记录、`string.subV` /
   `string.pack` / `string.unpack`）与可注入的 `extensions` 扩展桥；字符串指针登记、
   绘制记录、文件句柄均有上限，文件句柄当前以 table 近似真实 userdata；
-- 本地 `pnpm lua:mrp` 使用模拟 `.ext` 桥执行 PvZ `start.mr`（93 条指令，无 `Exit`）；
-  真实 `.ext` 的 150 槽 ABI（与 `0x0001_0000` 的 33 个合成跳板隔离）与
-  `MrpSession` / Worker / Web 接入尚未实现，`pnpm e2e:real` 仍以
-  `UNSUPPORTED_START_MR`（exit 3）阻塞。
+- 本地 `pnpm lua:mrp` 仍使用模拟 `.ext` 桥执行 PvZ `start.mr`（93 条指令，无 `Exit`），
+  用于 Lua / 固件层独立验证；真实 ABI 验证走 `pnpm e2e:real`。
+
+**真实 `.ext` ABI 与 Lua 会话接入**（[ADR-0013](./adr/0013-real-ext-abi-runtime.md)）：
+
+- `packages/mrp/src/realExt.ts`：独立 Unicorn 实例、150 槽表（`0x0001_0000`）与独立
+  桩区、`_mr_c_internal_table` 数据项、基础内存 / 字符串 / 文件 / 定时器槽、MD5
+  113–115、`_mr_c_function_new` 与输出 / 重入约定；零页不映射、访存范围检查、指令预算；
+- `packages/mrp/src/syncGzip.ts` 与 `md5.ts`：Guest 同步调用所需的 gzip / deflate 解码
+  与 88 字节 `md5_state_t` 实现；`MrpPackage.rawBytes()` 提供原始包字节；
+- `packages/mrp/src/lua/sessionBackend.ts` 与 `session.ts`：`MrpSession` 按 `start.mr` +
+  无 `main.bin` / `main.ext` 选择 Lua 路径，装配 Lua VM / `MythroadFirmware` /
+  `RealExtRuntime`（同时作为 `extensions` 与 `pointerStore`）；共享生命周期、预算、
+  退出、故障和诊断；`step()` 轮询 Lua 固件与真实扩展定时器，`pause()` / `resume()` 平移
+  两条定时器；`modules` getter 与 `diagnostics().lua` 暴露真实 ABI 计数，真实槽调用进入
+  `ApiTracer`；
+- 兼容措施：ram 文件解压缓冲区预留尾部 padding、`$` ram 文件路径写 `filelen+4`、忽略
+  真实 `mr_free` 对缓冲区内部指针的释放；这些措施不作用于合成 `AbiBridge`；
+- 当前限制：真实 ABI 的绘制（`mr_drawBitmap`、118–129 图形槽等）/ 输入 / 音频 / 网络槽
+  多为占位，`_mr_c_internal_table` 的 Lua C API 函数项为空；Lua 模式仍创建一个空闲合成
+  `AbiBridge` / `MrpRuntime` 以维持现有会话属性和 Web framebuffer 接口，真实显存与输入
+  尚未桥接；PvZ 的 `mrc_verifyMrpCertificate_V1 ... errorcode = 25` 是证书校验失败后
+  Normal MODE 继续的已知警告。
 
 ---
 

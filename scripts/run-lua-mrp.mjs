@@ -13,7 +13,8 @@
  * 覆盖）→ 创建 Lua 5.0 VM + Mythroad 固件层 → 执行 start.mr。扩展加载/调用
  * 使用**模拟桥**（不执行 ARM）：首次 `_strCom(800)` 返回 3，随后返回 0；
  * `_strCom(801)` code 1 返回 `cfunction.ext` 的模拟指针/长度，其余 code 返回空。
- * 因此本工具只验证 Lua / 固件 API 层，不代表真实 `.ext` 已可执行。
+ * 因此本工具只验证 Lua / 固件 API 层；真实 `.ext` ABI 与 `MrpSession` Lua 路径验证
+ * 请使用 `pnpm e2e:real`。
  */
 
 import { existsSync } from "node:fs";
@@ -92,7 +93,11 @@ function sameBytes(left, right) {
   return true;
 }
 const extensions = {
-  loadExtension(image, code) {
+  loadExtension(input, code) {
+    const image = input.bytes;
+    if (image === undefined) {
+      throw new Error(`模拟桥无法解析扩展镜像（pointer=${input.pointer ?? "-"} length=${input.length}）`);
+    }
     loaded.push({ length: image.length, code });
     console.log(`[mock] loadExtension len=${image.length} code=${code}`);
     // PvZ 等应用的两段加载：mrc_loader.ext 期望返回 3，其余扩展返回 0。

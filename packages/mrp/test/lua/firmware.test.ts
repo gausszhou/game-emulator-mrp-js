@@ -291,8 +291,9 @@ describe("Mythroad 固件：定时器与 _strCom", () => {
     }> = [];
     let firmware!: MythroadFirmware;
     const extensions: MythroadExtensionBridge = {
-      loadExtension: (bytes) => {
-        loaded.push(new Uint8Array(bytes));
+      loadExtension: (input) => {
+        if (input.bytes === undefined) throw new Error("无法解析指针");
+        loaded.push(new Uint8Array(input.bytes));
         return loaded.length === 1 ? 3 : 0;
       },
       callExtension: (input, code) => {
@@ -379,8 +380,8 @@ describe("Mythroad 固件：合成 PvZ 启动路径", () => {
     let firmware!: MythroadFirmware;
     const loaded: Uint8Array[] = [];
     const extensions: MythroadExtensionBridge = {
-      loadExtension: (bytes) => {
-        loaded.push(new Uint8Array(bytes));
+      loadExtension: (input) => {
+        loaded.push(new Uint8Array(input.bytes!));
         return loaded.length === 1 ? 3 : 0;
       },
       callExtension: (_input, code) => {

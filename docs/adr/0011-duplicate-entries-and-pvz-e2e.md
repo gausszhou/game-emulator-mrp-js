@@ -4,6 +4,8 @@
 
 accepted
 
+> 现状修订：[ADR-0013](./0013-real-ext-abi-runtime.md) 接入 Lua + 真实 `.ext` ABI 后，`pnpm e2e:real` 对 PvZ 已可启动并步进 120 帧（exit 0）；本文的重复条目与 E2E 约定仍有效。
+
 ## 背景
 
 用户提供真实样本 `https://www.gausszhou.top/static/data/roms/mrp/植物大战僵尸.mrp`

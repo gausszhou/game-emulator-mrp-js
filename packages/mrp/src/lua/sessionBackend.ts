@@ -1,0 +1,257 @@
+/*
+ * MRP 模拟器 —— Lua 启动脚本 + 真实 `.ext` ABI 的会话后端。
+ *
+ * 本文件是自由软件：你可以依照自由软件基金会发布的 GNU 通用公共许可证
+ *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
+ * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
+ *
+ * `MrpSession` 在包中存在 `start.mr` 且没有 `main.bin` / `main.ext` 时使用
+ * 本后端：Lua 5.0 VM 执行 `start.mr`，`_strCom(800/801)` 驱动的真实 `.ext`
+ * 由 `RealExtRuntime` 在自己的 Unicorn 实例中执行。当前后端只负责执行、
+ * 定时器与诊断；真实扩展的图形/输入槽仍在补齐中。
+ */
+
+import type { ApiCallRecord, MrpPackage } from "@gausszhou/mrp-core";
+import {
+  REAL_EXT_STUB_BASE,
+  RealExtRuntime,
+  realExtensionSlotName,
+  type RealExtRuntimeOptions,
+  type RealSlotCallInfo,
+} from "../realExt.ts";
+import {
+  MythroadFirmware,
+  type MythroadSysInfo,
+} from "./firmware.ts";
+import { createLuaVm } from "./stdlib.ts";
+import type { LuaVm } from "./vm.ts";
+
+export interface LuaSessionBackendOptions {
+  readonly package: MrpPackage;
+  /** 宿主已有的原始 `.mrp` 字节；省略时从 package 复制。 */
+  readonly packageBytes?: Uint8Array;
+  /** 会话时钟（绝对毫秒）；后端内部换算为从创建时刻开始的相对时钟。 */
+  readonly clock: () => number;
+  /** 每次 Lua / 扩展调用的指令预算。 */
+  readonly instructionBudget: number;
+  readonly width: number;
+  readonly height: number;
+  /** 保留的最近真实槽调用条数；0 表示不保留。 */
+  readonly diagnosticsLimit: number;
+  /** 将真实槽调用送入 `ApiTracer` 的可选回调。 */
+  readonly onApiRecord?: (record: ApiCallRecord) => void;
+  /** 真实扩展打印输出的可选回调。 */
+  readonly onPrint?: (text: string) => void;
+}
+
+export interface LuaSessionDiagnostics {
+  readonly vmInstructions: number;
+  readonly extensionImageLoads: number;
+  readonly extensionGuestCalls: number;
+  readonly extensionTimerRunning: boolean;
+  readonly firmwareTimerRunning: boolean;
+  readonly printedOutput: readonly string[];
+  readonly main: string;
+  readonly extensions: readonly string[];
+}
+
+export interface LuaSessionModules {
+  readonly main: string;
+  readonly extensions: readonly string[];
+}
+
+export class LuaSessionBackend {
+  readonly #clockBase: number;
+  readonly #vm: LuaVm;
+  readonly #firmware: MythroadFirmware;
+  readonly #realExt: RealExtRuntime;
+  readonly #startMr: Uint8Array;
+  readonly #extensionNames: readonly string[];
+  readonly #instructionBudget: number;
+  readonly #recentCalls: ApiCallRecord[] = [];
+  #disposed = false;
+
+  private constructor(
+    instructionBudget: number,
+    startMr: Uint8Array,
+    extensionNames: readonly string[],
+    clockBase: number,
+    vm: LuaVm,
+    firmware: MythroadFirmware,
+    realExt: RealExtRuntime,
+    recentCalls: ApiCallRecord[],
+  ) {
+    this.#instructionBudget = instructionBudget;
+    this.#startMr = startMr;
+    this.#extensionNames = extensionNames;
+    this.#clockBase = clockBase;
+    this.#vm = vm;
+    this.#firmware = firmware;
+    this.#realExt = realExt;
+    this.#recentCalls = recentCalls;
+  }
+
+  static async create(options: LuaSessionBackendOptions): Promise<LuaSessionBackend> {
+    const packageValue = options.package;
+    const clockBase = options.clock();
+    const luaClock = (): number => options.clock() - clockBase;
+    const packFilename = packageValue.header.fileName.length > 0
+      ? packageValue.header.fileName
+      : "app.mrp";
+    const rawPack = new Uint8Array(options.packageBytes ?? packageValue.rawBytes());
+
+    const files = new Map<string, Uint8Array>();
+    const names = [...new Set(packageValue.entries.map((entry) => entry.name))];
+    await Promise.all(names.map(async (name) => {
+      try {
+        files.set(name, await packageValue.readEntry(name));
+      } catch {
+        // 单个损坏条目不应阻止会话建立；启动脚本缺失时会明确报错。
+      }
+    }));
+    const startMr = files.get("start.mr");
+    if (startMr === undefined) {
+      throw new Error("Lua 会话缺少可读取的 start.mr");
+    }
+    files.set(packFilename, rawPack);
+
+    const extensionNames = names
+      .filter((name) => /\.ext$/i.test(name))
+      .sort();
+    const recentCalls: ApiCallRecord[] = [];
+    let apiSequence = 0;
+    const limit = Math.max(0, Math.trunc(options.diagnosticsLimit));
+    const onSlotCall = (info: RealSlotCallInfo): void => {
+      const record: ApiCallRecord = {
+        sequence: ++apiSequence,
+        address: (REAL_EXT_STUB_BASE + info.slot * 4) >>> 0,
+        index: info.slot,
+        name: realExtensionSlotName(info.slot) ?? null,
+        args: [...info.args],
+        ...(info.result !== undefined ? { result: info.result } : {}),
+      };
+      if (limit > 0) {
+        recentCalls.push(record);
+        if (recentCalls.length > limit) recentCalls.shift();
+      }
+      options.onApiRecord?.(record);
+    };
+
+    const fs = { read: (name: string): Uint8Array | undefined => files.get(name) };
+    const realExtOptions: RealExtRuntimeOptions = {
+      filesystem: fs,
+      clock: luaClock,
+      screenWidth: options.width,
+      screenHeight: options.height,
+      packFilename,
+      instructionBudget: options.instructionBudget,
+      device: { hsman: "sdk", hstype: "sdk" },
+      onSlotCall,
+      ...(options.onPrint !== undefined ? { onPrint: options.onPrint } : {}),
+    };
+    const realExt = await RealExtRuntime.create(realExtOptions);
+    try {
+      const vm = createLuaVm({ instructionBudget: options.instructionBudget });
+      const sysinfo: Partial<MythroadSysInfo> = {
+        packname: packFilename,
+        scrw: options.width,
+        scrh: options.height,
+        hsman: "sdk",
+        hstype: "sdk",
+        vmver: 1968,
+      };
+      const firmware = new MythroadFirmware(vm, {
+        sysinfo,
+        filesystem: fs,
+        extensions: realExt,
+        pointerStore: realExt,
+        clock: luaClock,
+      }).install();
+      return new LuaSessionBackend(
+        options.instructionBudget,
+        startMr,
+        extensionNames,
+        clockBase,
+        vm,
+        firmware,
+        realExt,
+        recentCalls,
+      );
+    } catch (error) {
+      realExt.close();
+      throw error;
+    }
+  }
+
+  get modules(): LuaSessionModules {
+    return { main: "start.mr", extensions: this.#extensionNames };
+  }
+
+  get recentCalls(): readonly ApiCallRecord[] {
+    return this.#recentCalls;
+  }
+
+  get realExt(): RealExtRuntime {
+    return this.#realExt;
+  }
+
+  get extensionTimerRunning(): boolean {
+    return this.#realExt.timerState.running;
+  }
+
+  get firmwareTimerRunning(): boolean {
+    return this.#firmware.timerState.running;
+  }
+
+  get exited(): boolean {
+    return this.#firmware.exited || this.#realExt.exited;
+  }
+
+  get started(): boolean {
+    return this.#realExt.guestCalls > 0;
+  }
+
+  get printedOutput(): readonly string[] {
+    return this.#realExt.printedOutput;
+  }
+
+  diagnostics(): LuaSessionDiagnostics {
+    return {
+      vmInstructions: this.#vm.instructionsExecuted,
+      extensionImageLoads: this.#realExt.imageLoads,
+      extensionGuestCalls: this.#realExt.guestCalls,
+      extensionTimerRunning: this.#realExt.timerState.running,
+      firmwareTimerRunning: this.#firmware.timerState.running,
+      printedOutput: this.#realExt.printedOutput,
+      main: "start.mr",
+      extensions: this.#extensionNames,
+    };
+  }
+
+  start(): void {
+    this.#vm.execute(this.#startMr, [], this.#instructionBudget);
+  }
+
+  poll(now: number): { readonly firmwareTimer: boolean; readonly extensionTimer: boolean } {
+    const relativeNow = now - this.#clockBase;
+    const firmwareTimer = this.#firmware.pollTimer(relativeNow);
+    const extensionTimer = this.#realExt.pollTimer(relativeNow);
+    return { firmwareTimer, extensionTimer };
+  }
+
+  shiftTimers(deltaMs: number): void {
+    this.#realExt.shiftTimer(deltaMs);
+    this.#firmware.shiftTimer(deltaMs);
+  }
+
+  stop(): void {
+    this.#realExt.stopTimer();
+    this.#firmware.stopTimer();
+  }
+
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.#realExt.close();
+  }
+}

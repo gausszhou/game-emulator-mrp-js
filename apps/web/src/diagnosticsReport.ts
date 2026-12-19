@@ -44,6 +44,25 @@ export function formatDiagnosticsReport(diagnostics: SessionDiagnostics): string
     "",
   ];
 
+  if (diagnostics.lua !== undefined) {
+    lines.push(
+      "--- Lua / 真实 ABI ---",
+      `Lua 指令: ${diagnostics.lua.vmInstructions}`,
+      `真实扩展加载: ${diagnostics.lua.extensionImageLoads}`,
+      `真实扩展调用: ${diagnostics.lua.extensionGuestCalls}`,
+      `扩展定时器: ${diagnostics.lua.extensionTimerRunning ? "运行" : "停止"}`,
+      `Lua 固件定时器: ${diagnostics.lua.firmwareTimerRunning ? "运行" : "停止"}`,
+      "",
+    );
+    const output = diagnostics.lua.printedOutput;
+    if (output.length > 0) {
+      lines.push("--- 扩展输出 ---");
+      for (const line of output.slice(0, 50)) lines.push(line);
+      if (output.length > 50) lines.push(`...（其余 ${output.length - 50} 行已省略）`);
+      lines.push("");
+    }
+  }
+
   if (diagnostics.fault !== undefined) {
     lines.push("--- 故障 ---", ...formatFaultLines(diagnostics.fault), "");
   } else {

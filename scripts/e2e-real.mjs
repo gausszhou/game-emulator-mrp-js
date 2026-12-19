@@ -10,9 +10,10 @@
  *   pnpm e2e:real [--sample <file.mrp>] [--frames N] [--budget N] [--json]
  *
  * 默认样本：`.tmp/roms/植物大战僵尸.mrp`（gitignore，不提交）。
- * 流程：解析 + 结构诊断 → `MrpSession.create` → `start()` → 逐帧 `step()`；
- * 启动/运行成功（进入 running 或正常 stopped）退出 0，格式不支持（如 start.mr
- * 需要 Lua 字节码运行时）退出 3 并打印阻塞原因，其他错误退出 1。
+ * 流程：解析 + 结构诊断 → `MrpSession.create`（按主程序格式选择合成 ARM 或
+ * Lua + 真实 `.ext` ABI）→ `start()` → 逐帧 `step()`；
+ * 启动/运行成功（进入 running 或正常 stopped）退出 0，仍不支持的格式退出 3 并打印
+ * 原因，其他错误退出 1。Lua 路径使用可控时钟推进，以驱动真实扩展的 40ms 定时器。
  */
 
 import { createHash } from "node:crypto";
@@ -116,23 +117,25 @@ const report = {
 const startedAt = performance.now();
 let session;
 try {
+  // 用可控时钟步进，保证真实 ABI 的 40ms 扩展定时器能在 120 帧内触发。
+  let clockNow = 0;
   session = await MrpSession.create({
     packageBytes: bytes,
     frameInstructionBudget: budget,
+    clock: { now: () => clockNow },
   });
   report.loadMs = performance.now() - startedAt;
   const startAt = performance.now();
   session.start();
   report.startMs = performance.now() - startAt;
-  report.main = session.loader.main?.name ?? null;
-  report.extensionsLoaded = session.loader.extensions.map(
-    (extension) => extension.name,
-  );
+  report.main = session.modules.main ?? null;
+  report.extensionsLoaded = [...session.modules.extensions];
   const frameTimestamps = [];
   for (let frame = 1; frame <= maxFrames && session.state === "running"; frame += 1) {
-    const at = performance.now();
-    session.step(at - startAt);
-    frameTimestamps.push(performance.now() - at);
+    clockNow += 16;
+    const frameStartedAt = performance.now();
+    session.step(clockNow);
+    frameTimestamps.push(performance.now() - frameStartedAt);
   }
   report.state = session.state;
   report.frames = session.frameCount;
@@ -146,7 +149,8 @@ try {
           pc: session.fault.pc,
           message: session.fault.message.split("\n")[0],
         };
-  const trace = session.diagnostics().apiTrace;
+  const diagnostics = session.diagnostics();
+  const trace = diagnostics.apiTrace;
   report.trace = {
     totalCalls: trace.totalCalls,
     knownCalls: trace.knownCalls,
@@ -154,6 +158,9 @@ try {
     failedCalls: trace.failedCalls,
     unknownApis: trace.unknownApis,
   };
+  if (diagnostics.lua !== undefined) {
+    report.lua = diagnostics.lua;
+  }
   report.status =
     session.state === "running" || session.state === "stopped"
       ? "ran"
@@ -205,6 +212,14 @@ if (json) {
     console.log(
       `API: 总 ${report.trace.totalCalls} / 已知 ${report.trace.knownCalls} / 缺失 ${report.trace.unknownCalls} / 失败 ${report.trace.failedCalls}；每帧 step 均值 ${report.frameStepMs.toFixed(3)}ms`,
     );
+    if (report.lua !== undefined) {
+      console.log(
+        `Lua/真实 ABI: 指令=${report.lua.vmInstructions}，扩展加载=${report.lua.extensionImageLoads}，扩展调用=${report.lua.extensionGuestCalls}，扩展定时器=${report.lua.extensionTimerRunning ? "运行" : "停止"}`,
+      );
+      for (const line of report.lua.printedOutput.slice(0, 8)) {
+        console.log(`扩展输出: ${line}`);
+      }
+    }
   }
 }
 

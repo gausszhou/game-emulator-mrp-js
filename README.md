@@ -21,10 +21,12 @@
 > （[ADR-0010](./docs/adr/0010-release-engineering-and-safety-guards.md)、
 > [docs/EXTENSIONS.md](./docs/EXTENSIONS.md)）已落地；真实商业样本使用 `start.mr` Lua
 > 字节码，已实现 Mythroad Lua 5.0 字节码解析、VM、基础标准库与固件 API 层
-> （[ADR-0012](./docs/adr/0012-mythroad-lua50-runtime.md)），并用模拟 `.ext` 桥在本地
-> 跑通 PvZ `start.mr` 启动流程（`pnpm lua:mrp`）；真实 `.ext` ARM 桥与 Lua 路径接入会话
-> 尚未完成，经 `MrpSession` 启动真实样本仍被 `UNSUPPORTED_START_MR` 阻塞。
-> 阶段验收缺口见 [ROADMAP.md](./ROADMAP.md) 与 [COMPATIBILITY.md](./COMPATIBILITY.md)。
+> （[ADR-0012](./docs/adr/0012-mythroad-lua50-runtime.md)）。真实 `.ext` 的 150 槽 ABI
+> 运行时（含 `$` ram 文件同步 gzip、MD5、定时器与文件 / 内存 / 字符串基础槽）以及
+> `MrpSession` 的 Lua 路径已接入（[ADR-0013](./docs/adr/0013-real-ext-abi-runtime.md)）：
+> `pnpm e2e:real` 可启动 PvZ `start.mr` 并步进 120 帧，真实扩展 40ms 定时器运行。
+> 真实 `.ext` 的绘制 / 输入 / 音频槽与 Web 显存桥接尚未补齐，视觉上的「可交互画面」
+> 仍未满足；阶段验收缺口见 [ROADMAP.md](./ROADMAP.md) 与 [COMPATIBILITY.md](./COMPATIBILITY.md)。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
 > - 工程采用 pnpm workspace 分包管理（[ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md)）
@@ -67,8 +69,10 @@
   宿主注入位图字体、音频环形缓冲与网络状态机，并由 `MrpRuntime` 注册全部合成 HLE API；
   API 列表与语义见 [packages/runtime/README.md](./packages/runtime/README.md)。
 - **会话主循环**：`packages/mrp` 的 `MrpSession` 提供启动 / 暂停 / 恢复 / 停止 /
-  帧步进、六步帧顺序、输入事件映射、`FrameScheduler` 驱动与运行诊断；详见
-  [packages/mrp/README.md](./packages/mrp/README.md)。
+  帧步进、输入事件映射、`FrameScheduler` 驱动与运行诊断；按主程序格式选择合成 ARM
+  路径或 Lua + 真实 `.ext` ABI 路径（start.mr），两条路径共享生命周期、预算、退出、
+  定时器与诊断语义；详见 [packages/mrp/README.md](./packages/mrp/README.md) 与
+  [ADR-0013](./docs/adr/0013-real-ext-abi-runtime.md)。
 - **Web 宿主**：`apps/web` 是 Vue 3 + Vite 界面，模拟器运行在 Web Worker 中；Canvas
   负责 RGB565→RGBA 上屏、缩放 / 截图，样本库按 OPFS → IndexedDB → 内存降级，并带
   可复制的诊断报告；网络通过 WebSocket 异步驱动并触发 Guest 网络事件回调，音频通过
@@ -124,7 +128,7 @@ pnpm bench:mrp    # 生成性能基线合成样本 test/fixtures/bench.mrp
 pnpm trace:mrp test/fixtures/bench.mrp --frames 5 --json  # API 黑盒追踪（需先 build）
 pnpm profile:mrp <file.mrp> [--frames N] [--json] # 性能基线（需先 build）
 pnpm lua:mrp <file.mrp> [--budget N]  # Lua 5.0 / 固件层运行 start.mr（模拟 .ext 桥，需先 build）
-pnpm e2e:real     # 本地真实样本（默认 .tmp/roms/植物大战僵尸.mrp）端到端检查
+pnpm e2e:real     # 本地真实样本（默认 .tmp/roms/植物大战僵尸.mrp）端到端检查（Lua + 真实 .ext ABI）
 pnpm build:pages  # 按 GitHub Pages 子路径构建 apps/web
 ```
 
