@@ -14,12 +14,17 @@ import {
   MRP_INPUT_EVENT,
   MrpRuntime,
   MrpSession,
+  NET_ERROR,
+  NETWORK_EVENT_KIND,
   readUint32,
+  SOCKET_STATE,
   writeUint32,
   type Clock,
   type FrameScheduler,
   type InputEvent,
   type InputSource,
+  type NetworkDriver,
+  type NetworkHost,
 } from "../src/index.ts";
 import { ArmProgramBuilder } from "../../runtime/test/armAsm.ts";
 import { assembleBinaryBlob, buildSyntheticPackage } from "./pkg.ts";
@@ -146,6 +151,7 @@ async function sessionWithMain(
     clock?: Clock;
     scheduler?: FrameScheduler;
     inputSource?: InputSource;
+    networkDriver?: NetworkDriver;
     frameInstructionBudget?: number;
   } = {},
 ): Promise<MrpSession> {
@@ -609,6 +615,158 @@ describe("MrpSession：帧驱动（rAF 调度端口）与输入校验", () => {
       expect(scheduler.pending.size).toBe(0);
     } finally {
       session.dispose();
+    }
+  });
+});
+
+describe("MrpSession：异步网络事件回调（阶段 7）", () => {
+  class FakeNetworkDriver implements NetworkDriver {
+    host: NetworkHost | undefined;
+    readonly connects: Array<[number, number, number, number]> = [];
+    readonly sends: Array<[number, number[]]> = [];
+    readonly closes: number[] = [];
+    bind(host: NetworkHost): void {
+      this.host = host;
+    }
+    connect(id: number, ip: number, port: number, type: number): void {
+      this.connects.push([id, ip, port, type]);
+    }
+    send(id: number, data: Uint8Array): void {
+      this.sends.push([id, Array.from(data)]);
+    }
+    close(id: number): void {
+      this.closes.push(id);
+    }
+  }
+
+  it("数据到达触发 Guest 事件回调并可 mr_recv；无事件帧不阻塞主循环", async () => {
+    const symbols = await apiSymbols();
+    const callback = MAIN_BASE + 0x200;
+    const recvBuffer = CODE_START + 0x31000;
+    const main = new ArmProgramBuilder(MAIN_BASE);
+    main.movReg(5, 14);
+    main.callWithArgs("mr_socket", [1, 6]);
+    main.callWithArgs("mr_connect", [1, 0x7f00_0001, 9000, 0]);
+    main.callWithArgs("mr_eventRegister", [callback]);
+    main.bx(5);
+
+    // 回调记录 (eventCode, socketId, eventKind, mr_recv 返回值)
+    const cb = new ArmProgramBuilder(callback);
+    cb.movReg(6, 14);
+    cb.movReg(8, 0);
+    cb.movReg(9, 1);
+    cb.movReg(10, 2);
+    cb.mov(4, STATE);
+    cb.ldrImm(5, 4, 0);
+    cb.strImm(8, 5, 0);
+    cb.strImm(9, 5, 4);
+    cb.strImm(10, 5, 8);
+    cb.addImm(5, 5, 12);
+    cb.strImm(5, 4, 0);
+    cb.callWithArgs("mr_recv", [1, recvBuffer, 64]);
+    cb.mov(4, STATE);
+    cb.ldrImm(5, 4, 0);
+    cb.strImm(0, 5, 0);
+    cb.addImm(5, 5, 4);
+    cb.strImm(5, 4, 0);
+    cb.bx(6);
+
+    const mainBytes = assembleBinaryBlob([
+      { offset: 0, bytes: compileWith(main, symbols) },
+      {
+        offset: callback - MAIN_BASE,
+        bytes: compileWith(cb, symbols),
+      },
+    ]);
+    const clock = new FakeClock(0);
+    const driver = new FakeNetworkDriver();
+    const session = await sessionWithMain(mainBytes, {
+      clock,
+      networkDriver: driver,
+      frameInstructionBudget: FRAME_BUDGET,
+    });
+    const decodeRecv = (length: number): string =>
+      new TextDecoder().decode(
+        session.bridge.cpu.readMemory(recvBuffer, length),
+      );
+    try {
+      expect(session.start()).toBeUndefined();
+      expect(session.state).toBe("running");
+      expect(driver.connects).toEqual([[1, 0x7f00_0001, 9000, 0]]);
+      expect(driver.host).toBeDefined();
+      expect(readLog(session)).toEqual([]);
+
+      // 没有网络事件到达：主循环正常步进、不等待 I/O
+      const idle = session.step(1);
+      expect(idle.networkEvents).toEqual([]);
+      expect(idle.fault).toBeUndefined();
+      expect(session.state).toBe("running");
+
+      // 异步连接成功 → CONNECTED 事件回调
+      expect(driver.host!.completeConnect(1, true)).toBe(true);
+      const connected = session.step(2);
+      expect(connected.networkEvents).toEqual([
+        {
+          kind: NETWORK_EVENT_KIND.CONNECTED,
+          socketId: 1,
+          errorCode: 0,
+          bytes: 0,
+        },
+      ]);
+      expect(session.runtime.network.getState(1)).toBe(SOCKET_STATE.CONNECTED);
+      expect(readLog(session)).toEqual([6, 1, NETWORK_EVENT_KIND.CONNECTED, 0]);
+
+      // 异步数据到达 → DATA 事件回调中 mr_recv 读到字节
+      expect(driver.host!.receive(1, new TextEncoder().encode("PING"))).toBe(4);
+      const dataFrame = session.step(3);
+      expect(dataFrame.networkEvents).toEqual([
+        {
+          kind: NETWORK_EVENT_KIND.DATA,
+          socketId: 1,
+          errorCode: 0,
+          bytes: 4,
+        },
+      ]);
+      expect(readLog(session).slice(-4)).toEqual([
+        6,
+        1,
+        NETWORK_EVENT_KIND.DATA,
+        4,
+      ]);
+      expect(decodeRecv(4)).toBe("PING");
+
+      // 无事件帧保持非阻塞
+      const idle2 = session.step(4);
+      expect(idle2.networkEvents).toEqual([]);
+      expect(session.runtime.network.socketCount).toBe(1);
+
+      // 远端断开 → DISCONNECTED 事件；回调中 mr_recv 返回 NOT_CONNECTED
+      expect(
+        driver.host!.remoteClose(1, NET_ERROR.CONNECTION_CLOSED),
+      ).toBe(true);
+      const closed = session.step(5);
+      expect(closed.networkEvents).toEqual([
+        {
+          kind: NETWORK_EVENT_KIND.DISCONNECTED,
+          socketId: 1,
+          errorCode: NET_ERROR.CONNECTION_CLOSED,
+          bytes: 0,
+        },
+      ]);
+      expect(readLog(session).slice(-4)).toEqual([
+        6,
+        1,
+        NETWORK_EVENT_KIND.DISCONNECTED,
+        NET_ERROR.NOT_CONNECTED >>> 0,
+      ]);
+      expect(session.runtime.network.getLastError(1)).toBe(
+        NET_ERROR.CONNECTION_CLOSED,
+      );
+      expect(session.runtime.network.getState(1)).toBe(SOCKET_STATE.ERROR);
+      expect(session.state).toBe("running");
+    } finally {
+      session.dispose();
+      expect(driver.closes).toEqual([]); // ERROR 状态的 Socket 不通知驱动 close
     }
   });
 });

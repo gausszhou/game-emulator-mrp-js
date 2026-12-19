@@ -9,7 +9,7 @@
  * 可逐帧推进的会话：
  *   - 生命周期：ready → running ⇄ paused → stopped / faulted；
  *   - `start()` 运行主程序初始化并进入 running；`step(now?)` 推进一步帧；
- *   - 每帧顺序：① 到期定时器回调 → ② 轮询网络状态（宿主 `networkPoller`）
+ *   - 每帧顺序：① 到期定时器回调 → ② 轮询网络状态（宿主 `networkPoller`，再派发网络事件）
  *     → ③ 采集 / 派发输入事件 → ④ 派发重入排队事件（有上限）→ ⑤ 提交显存
  *     脏区 → ⑥ 刷新音频缓冲；
  *   - 所有 Guest 回调通过 `AbiBridge.invokeGuest` 的重入纪律执行（同一时刻只
@@ -55,6 +55,7 @@ import {
   type NetworkDriver,
   type SocketSnapshot,
   type TimerDispatchResult,
+  type NetworkEvent,
 } from "@gausszhou/mrp-runtime";
 
 /** 会话状态机。 */
@@ -68,6 +69,16 @@ export const MRP_INPUT_EVENT = {
   POINTER_UP: 4,
   POINTER_MOVE: 5,
 } as const;
+
+/**
+ * 网络事件回调的事件码（合成 v1 约定）。
+ *
+ * 回调参数：`R0 = MRP_NETWORK_EVENT (6)`、`R1 = socketId`、
+ * `R2 = NETWORK_EVENT_KIND`（1=CONNECTED、2=DATA、3=DISCONNECTED、4=ERROR）。
+ * Guest 可在回调中调用 `mr_getSocketState` / `mr_getSocketError` / `mr_recv`
+ * 查询状态并读取数据。
+ */
+export const MRP_NETWORK_EVENT = 6;
 
 export interface InputDispatchResult {
   readonly event: InputEvent;
@@ -100,6 +111,8 @@ export interface MrpFrameResult {
   readonly inputs: readonly InputDispatchResult[];
   readonly queuedEvents: readonly QueuedGuestCallOutcome[];
   readonly networkPolled: boolean;
+  /** 本帧派发的网络事件（按到达顺序；回调可能未注册，此时事件仍被取走）。 */
+  readonly networkEvents: readonly NetworkEvent[];
   /** 本帧 `framebuffer.flush()` 提交的区域。 */
   readonly dirtyRegion: DirtyRegion | undefined;
   /** 本帧 `flushAudio()` 交给宿主的字节数。 */
@@ -603,6 +616,7 @@ export class MrpSession {
     const timers: TimerDispatchResult[] = [];
     const inputs: InputDispatchResult[] = [];
     const queuedEvents: QueuedGuestCallOutcome[] = [];
+    const networkEvents: NetworkEvent[] = [];
     let networkPolled = false;
     let dirtyRegion: DirtyRegion | undefined;
     let audioBytes = 0;
@@ -629,6 +643,25 @@ export class MrpSession {
         this.#networkPoller();
       } catch (error) {
         this.#recordError(error);
+      }
+    }
+    if (this.#state === "running") {
+      const pendingNetworkEvents = this.runtime.network.takeEvents();
+      for (const networkEvent of pendingNetworkEvents) {
+        if (this.#state !== "running") break;
+        networkEvents.push(networkEvent);
+        try {
+          const outcome = this.runtime.dispatchEvent(
+            MRP_NETWORK_EVENT,
+            networkEvent.socketId,
+            networkEvent.kind,
+            { instructionBudget: this.#frameInstructionBudget },
+          );
+          if (outcome !== null && !this.#checkOutcome(outcome)) break;
+        } catch (error) {
+          this.#recordError(error);
+          break;
+        }
       }
     }
 
@@ -706,6 +739,7 @@ export class MrpSession {
       inputs,
       queuedEvents,
       networkPolled,
+      networkEvents,
       dirtyRegion,
       audioBytes,
       budgetExceeded: fault?.kind === "budget",
