@@ -11,4 +11,10 @@
 
 export type { AudioFormat, AudioSink } from "./audio.ts";
 export type { Clock } from "./clock.ts";
+export type {
+  FrameScheduler,
+  InputEvent,
+  InputEventKind,
+  InputSource,
+} from "./input.ts";
 export type { SandboxStorage } from "./storage.ts";
