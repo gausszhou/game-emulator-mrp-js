@@ -302,6 +302,22 @@ export class AbiBridge {
     return index === undefined ? undefined : stubAddress(index);
   }
 
+  /** 按注册顺序返回所有已注册 API 的句柄（供模块导出表注入使用）。 */
+  listApis(): readonly RegisteredApi[] {
+    return this.#entries.flatMap((entry) =>
+      entry === undefined
+        ? []
+        : [
+            {
+              index: entry.index,
+              address: entry.address,
+              name: entry.descriptor.name,
+              descriptor: entry.descriptor,
+            },
+          ],
+    );
+  }
+
   /**
    * 运行主程序 / 继续执行 Guest。
    *
