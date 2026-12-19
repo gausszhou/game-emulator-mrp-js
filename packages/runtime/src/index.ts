@@ -16,3 +16,5 @@ export * from "./font.ts";
 export * from "./ringBuffer.ts";
 export * from "./audio.ts";
 export * from "./network.ts";
+export * from "./guestMemory.ts";
+export * from "./runtime.ts";
