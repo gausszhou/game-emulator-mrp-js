@@ -68,7 +68,7 @@ onMounted(async () => {
     <footer class="meta">
       <span>仅 Web 宿主</span>
       <span>GPLv2</span>
-      <span>路线图阶段 4：HLE 运行时服务就绪</span>
+      <span>路线图阶段 5：主循环与重入模型就绪</span>
     </footer>
   </main>
 </template>
