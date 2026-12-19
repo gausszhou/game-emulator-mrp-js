@@ -180,7 +180,8 @@ function sourceViolations(key: string): string[] {
 
       // 相对导入必须留在本包内、目标存在；内部 TS 导入带 .ts 后缀
       //（web 允许样式/组件等资源，vendor/ 下的第三方构建产物允许 .cjs）。
-      const targetPath = resolve(dirname(file), specifier);
+      // Vite 资源查询（?url / ?raw 等）只影响打包方式，不改变目标文件位置。
+      const targetPath = resolve(dirname(file), specifier.split(/[?#]/, 1)[0]!);
       const packageRoot = resolve(packageDir(key));
       if (
         targetPath !== packageRoot &&
