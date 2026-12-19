@@ -16,3 +16,6 @@ export * from "./session.ts";
 export * from "./apiTracer.ts";
 export * from "./performance.ts";
 export * from "./lua/chunk.ts";
+export * from "./lua/value.ts";
+export * from "./lua/vm.ts";
+export * from "./lua/stdlib.ts";

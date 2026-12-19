@@ -63,7 +63,70 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ===============================================================================
-4. 开发与构建工具（不随发布产物运行，仅用于构建 / 类型检查 / 测试）
+4. Lua 5.0.2（Mythroad Lua 字节码格式、指令语义参考）
+===============================================================================
+来源：
+  - https://www.lua.org/
+  - 版本：Lua 5.0.2
+  - 许可证：MIT
+
+Copyright (C) 2003-2004 Tecgraf, PUC-Rio.
+
+本项目的 `packages/mrp/src/lua/` 是 TypeScript 实现的 Mythroad Lua 5.0
+字节码解释器，字节码格式、opcode 语义与标准库行为参照 Lua 5.0.2 官方源码，
+未复制其 C 源码。随附的 MIT 许可证文本如下：
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+===============================================================================
+5. mrptool（Mythroad `.mrp` / `.mr` 格式文档参考）
+===============================================================================
+来源：
+  - https://github.com/jsz0402-hash/mrptool
+  - 许可证：MIT
+
+Copyright (c) 2026 mrptool contributors
+
+仅参考其 FORMAT.md 与 opcode / chunk 说明（未复制代码）；其中 RK 常量以 bit8
+判定的描述有误，本项目按 Lua 5.0.2 官方 `MAXSTACK=250` 规则实现（见
+packages/mrp/src/lua/chunk.ts）。
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+===============================================================================
+6. 开发与构建工具（不随发布产物运行，仅用于构建 / 类型检查 / 测试）
 ===============================================================================
 版本由 pnpm-workspace.yaml 的 catalog 与 pnpm-lock.yaml 固定：
   - TypeScript（Apache-2.0）：https://github.com/microsoft/TypeScript
@@ -75,10 +138,10 @@ THE SOFTWARE.
   - pnpm（MIT）：https://github.com/pnpm/pnpm
 
 ===============================================================================
-5. GPLv2 源文件声明规范
+7. GPLv2 源文件声明规范
 ===============================================================================
 仓库内自有源码（.ts / .js / .mjs / .cjs / .vue / .css，包括测试、脚本与配置）
 均在文件头包含 GPLv2 声明块（“本文件是自由软件……GNU 通用公共许可证（第 2 版
 或你选择的任何更新版本）……”），由 test/licenseHeaders.test.ts 在 CI 中检查；
 第三方 vendor 产物（packages/unicorn/vendor/*）与构建产物（dist/）不在此列，
-其许可证见本文件第 1、2、3 节。
+其许可证见本文件第 1–5 节。
