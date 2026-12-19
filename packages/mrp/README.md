@@ -46,7 +46,7 @@ ready ──start()──▶ running ──pause()──▶ paused
 | `startDriving(cb?)` / `stopDriving()` | 通过 `FrameScheduler` 逐帧 `step()`；故障 / 离开 `running` 时自动停止 |
 | `stop()` | 取消防驱动、清空定时器与待派发输入，进入 `stopped`（幂等） |
 | `enqueueInput(...events)` | 把输入事件排入下一帧（先于 `InputSource.poll()` 派发） |
-| `diagnostics()` | 状态、帧号、退出码、最近 API 调用、堆泄漏、定时器数、Socket、寄存器快照、故障、模块 |
+| `diagnostics()` | 状态、帧号、退出码、最近 API 调用、堆泄漏、定时器数、Socket、寄存器快照、疑似调用栈（栈上指向代码段地址，启发式）、故障、模块 |
 | `dispose()` | 释放运行时并关闭桥接器（幂等） |
 
 每帧固定顺序（详见 [ADR-0006](../../docs/adr/0006-session-loop-and-input-events.md)）：

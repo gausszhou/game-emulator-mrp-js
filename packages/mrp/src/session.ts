@@ -29,7 +29,10 @@ import type {
 } from "@gausszhou/mrp-pal";
 import {
   AbiBridge,
+  CODE_END,
+  CODE_START,
   GuestFaultError,
+  STACK_TOP,
   UnknownApiError,
   captureRegisterSnapshot,
   parseMrp,
@@ -41,6 +44,7 @@ import {
   type MrpPackage,
   type QueuedGuestCallOutcome,
   type RegisterSnapshot,
+  type UnicornCpu,
 } from "@gausszhou/mrp-core";
 import {
   MrpRuntime,
@@ -115,6 +119,8 @@ export interface SessionDiagnostics {
   readonly timersPending: number;
   readonly sockets: readonly SocketSnapshot[];
   readonly snapshot: RegisterSnapshot;
+  /** 启发式调用栈：从 SP 向上扫描栈上落在代码段的返回地址（最多 8 个）。 */
+  readonly guestCallStack: readonly number[];
   readonly fault: SessionFault | undefined;
   readonly modules: {
     readonly main: string | undefined;
@@ -158,6 +164,8 @@ const DEFAULT_MAX_EVENTS_PER_FRAME = 256;
 const DEFAULT_DIAGNOSTICS_LIMIT = 50;
 const DEFAULT_DRIVE_INTERVAL_MS = 16;
 const MAX_INPUT_COORDINATE = 0xffff_ffff;
+const STACK_SCAN_WORDS = 64;
+const MAX_CALL_STACK_ENTRIES = 8;
 
 function toHex(value: number): string {
   return `0x${(value >>> 0).toString(16).padStart(8, "0")}`;
@@ -241,6 +249,35 @@ function validateInputEvent(event: InputEvent): InputEvent {
     ...(event.x !== undefined ? { x } : {}),
     ...(event.y !== undefined ? { y } : {}),
   };
+}
+
+/**
+ * 从当前 SP 向上扫描最多 64 个栈字，收集落在代码区（含 Thumb 低位语义）的
+ * 候选返回地址，作为「疑似调用栈」诊断信息（启发式，不保证完整帧链）。
+ */
+function scanGuestCallStack(cpu: UnicornCpu, sp: number): number[] {
+  if (!Number.isInteger(sp) || sp < 0 || sp >= STACK_TOP) return [];
+  const length = Math.min(STACK_SCAN_WORDS * 4, STACK_TOP - sp);
+  if (length < 4) return [];
+  try {
+    const bytes = cpu.readMemory(sp, length);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const addresses: number[] = [];
+    for (let offset = 0; offset + 4 <= bytes.length; offset += 4) {
+      const normalized = view.getUint32(offset, true) & ~1;
+      if (
+        normalized >= CODE_START &&
+        normalized <= CODE_END &&
+        !addresses.includes(normalized)
+      ) {
+        addresses.push(normalized);
+        if (addresses.length >= MAX_CALL_STACK_ENTRIES) break;
+      }
+    }
+    return addresses;
+  } catch {
+    return [];
+  }
 }
 
 /** 把输入事件编码为 Guest 事件回调参数 `(eventCode, p1, p2)`。 */
@@ -715,6 +752,7 @@ export class MrpSession {
   /** 取诊断报告（API 调用日志、堆泄漏、定时器 / Socket、寄存器快照与故障）。 */
   diagnostics(): SessionDiagnostics {
     this.#assertNotDisposed("diagnostics");
+    const snapshot = captureRegisterSnapshot(this.bridge.cpu);
     return {
       state: this.#state,
       frameCount: this.#frameCount,
@@ -724,7 +762,8 @@ export class MrpSession {
       heapLeaks: this.runtime.heap.leaks(),
       timersPending: this.runtime.timers.size,
       sockets: this.runtime.network.listSockets(),
-      snapshot: captureRegisterSnapshot(this.bridge.cpu),
+      snapshot,
+      guestCallStack: scanGuestCallStack(this.bridge.cpu, snapshot.sp),
       fault: this.#fault,
       modules: {
         main: this.loader.main?.name,
