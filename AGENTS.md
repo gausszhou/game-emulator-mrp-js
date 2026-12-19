@@ -6,15 +6,16 @@
 
 用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
 
-**当前状态：阶段 0 已完成**：pnpm workspace 六包骨架、layering 守卫测试、最小 Web 页面与 CI 已落地；后续按 [ROADMAP.md](./ROADMAP.md) 阶段 1–9 推进。
+**当前状态：阶段 0–1 已完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）与 CPU 后端封装已落地；后续按 [ROADMAP.md](./ROADMAP.md) 阶段 2–9 推进。
 
 ## 必读文档与决策
 
 - 架构基线：`DESIGN_ARCH.md`
-- 路线图与验收：`ROADMAP.md`（阶段 0 已完成，阶段 1–9 待办）
+- 路线图与验收：`ROADMAP.md`（阶段 0–1 已完成，阶段 2–9 待办）
 - 已接受决策：
   - [ADR-0001](docs/adr/0001-web-only-host.md)：仅支持 Web 浏览器，不支持 iOS / Android / SDL2 桌面
   - [ADR-0002](docs/adr/0002-pnpm-workspace-packages.md)：pnpm workspace 六包分包与依赖方向
+  - [ADR-0003](docs/adr/0003-vendored-unicorn-wasm.md)：固定版本 Unicorn 2.1.4 ARM 单架构 Wasm 产物随仓库分发
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界
@@ -54,6 +55,7 @@ pal / unicorn ──▶ （零依赖）
 
 ```bash
 pnpm install --frozen-lockfile
+pnpm vendor:check
 pnpm typecheck
 pnpm test
 pnpm build

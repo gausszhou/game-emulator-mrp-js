@@ -174,7 +174,7 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - **项目整体许可**：GPLv2（与 Unicorn Engine 的 GPLv2 保持一致，避免许可证冲突）。
 - **源文件头部**：每个源文件包含 GPLv2 声明块与版权信息。
 - **分发义务**：分发二进制时提供完整对应源码（含修改过的 Unicorn 源码，如有）；保留版权与许可声明；修改文件需标注修改事实与日期；不得附加额外限制。
-- **第三方组件清单**：Unicorn Engine（GPLv2）、dlmalloc（CC0/公有领域）等，需在 `NOTICE` 文件中列明。
+- **第三方组件清单**：Unicorn Engine 2.1.4（GPLv2，ARM 单架构 Wasm 产物随仓库分发，见 [ADR-0003](./adr/0003-vendored-unicorn-wasm.md) 与 `NOTICE`）、dlmalloc（CC0/公有领域）等，需在 `NOTICE` 文件中列明。
 - **MRP 应用本身**：模拟器运行的用户 MRP 程序是独立作品，不受 GPLv2 传染。
 
 ---

@@ -3,10 +3,10 @@
 本路线图描述 MRP（Mythroad Runtime Platform）模拟器从工程骨架到「在浏览器中运行真实功能机 MRP 应用」的分阶段目标。
 每个阶段以「可自动验证的验收物」为完成标准，避免只堆代码而没有可验证成果。
 
-> 当前进度：**阶段 0 已完成**（pnpm workspace 六包骨架、layering 守卫测试、最小 Web 页面与 CI）。
+> 当前进度：**阶段 0–1 已完成**（阶段 1：Unicorn 2.1.4 ARM 单架构 Wasm 随仓库分发、CPU 后端封装、
+> Node 与浏览器自检、指令预算中断与恢复）。阶段 2–9 条目均为待办。
 > 架构基线见 [DESIGN_ARCH.md](./DESIGN_ARCH.md)，首批决策见
 > [ADR-0001](docs/adr/0001-web-only-host.md)（仅支持 Web）、[ADR-0002](docs/adr/0002-pnpm-workspace-packages.md)（pnpm workspace 分包）。
-> 阶段 1–9 条目均为待办。
 
 工程约定参考 `game-emulator-j2me-js`：
 
@@ -93,12 +93,12 @@ pal / unicorn ──▶ （零依赖）
 
 把现成 CPU 引擎接入 workspace，提供可重复执行的 ARMv5TE / Thumb 运行能力。
 
-- [ ] **P0** 选定 Unicorn Engine 版本与 Wasm 构建方式（Emscripten 产物或官方绑定），记录固定版本与构建脚本
-- [ ] **P0** `@gausszhou/mrp-unicorn`：初始化、内存映射/读写、寄存器读写、`emuStart` / `emuStop`
-- [ ] **P0** ARM / Thumb 模式切换（CPSR.T 位、地址最低位语义）与代码钩子注册
-- [ ] **P0** 指令预算：单次 `emuStart` 按指令数或时间片中断，返回可恢复状态
-- [ ] **P1** 构建产物纳入 CI 与许可证合规说明（GPLv2 + 源码对应义务）
-- [ ] **P1** Node 下的最小冒烟：运行手写 ARM/Thumb 机器码并断言寄存器结果
+- [x] **P0** 选定 Unicorn Engine 版本与 Wasm 构建方式（Emscripten 产物或官方绑定），记录固定版本与构建脚本
+- [x] **P0** `@gausszhou/mrp-unicorn`：初始化、内存映射/读写、寄存器读写、`emuStart` / `emuStop`
+- [x] **P0** ARM / Thumb 模式切换（CPSR.T 位、地址最低位语义）与代码钩子注册
+- [x] **P0** 指令预算：单次 `emuStart` 按指令数或时间片中断，返回可恢复状态
+- [x] **P1** 构建产物纳入 CI 与许可证合规说明（GPLv2 + 源码对应义务）
+- [x] **P1** Node 下的最小冒烟：运行手写 ARM/Thumb 机器码并断言寄存器结果
 
 **验收**：Node 与浏览器中均可执行同一段 ARM/Thumb 测试代码，结果与期望寄存器一致；超预算执行可中断并恢复。
 
@@ -246,7 +246,7 @@ pal / unicorn ──▶ （零依赖）
 | 里程碑 | 内容 | 对应阶段 | 规模 | 状态 |
 |---|---|---|---|---|
 | M0 | workspace 骨架、CI、最小 Web 页面 | 阶段 0 | S | 已完成 |
-| M1 | Unicorn Wasm 后端 + 指令预算 | 阶段 1 | M | 未开始 |
+| M1 | Unicorn Wasm 后端 + 指令预算 | 阶段 1 | M | 已完成 |
 | M2 | 虚拟内存 + 双向 ABI 桥接 + 重入 | 阶段 2 | XL | 未开始 |
 | M3 | `.mrp` / `.ext` 加载与 VFS | 阶段 3 | L | 未开始 |
 | M4 | 堆、图形、定时器、基础 API | 阶段 4 | XL | 未开始 |

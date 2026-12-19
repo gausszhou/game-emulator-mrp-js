@@ -4,9 +4,10 @@
 
 设计核心不是"仿真硬件"，而是**虚拟内存管理 + 双向 ABI 桥接 + Mythroad 运行时重构**：指令执行复用 Unicorn Engine 的 Wasm 构建，模拟器主体通过 Emscripten 编译为 Wasm 在浏览器中运行。
 
-> **当前状态：阶段 0 已完成。** pnpm workspace 六包骨架、依赖方向守卫测试、
-> 最小 Vue 3 + Vite 浏览器宿主页面与 GitHub Actions CI 已落地；后续阶段按
-> [ROADMAP.md](./ROADMAP.md) 继续推进（阶段 1–9 待办）。
+> **当前状态：阶段 0–1 已完成。** workspace 六包骨架、CI、Unicorn 2.1.4 ARM
+> 单架构 Wasm（随仓库分发，见 [ADR-0003](./docs/adr/0003-vendored-unicorn-wasm.md)）
+> 与 CPU 后端封装已落地；Node 单测与浏览器页面自检均可执行 ARM / Thumb 用例并验证
+> 指令预算中断与恢复。后续阶段按 [ROADMAP.md](./ROADMAP.md) 推进（阶段 2–9 待办）。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
 > - 工程采用 pnpm workspace 分包管理（[ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md)）
@@ -39,6 +40,9 @@
 ```
 
 - **Guest → Host**：跳板区为每个系统函数分配唯一地址，通过 `UC_HOOK_CODE` 拦截并按 AAPCS 解码参数，结果写回 R0。
+- **CPU 后端**：当前固定 **Unicorn Engine 2.1.4** 的 ARM 单架构产物
+  （`packages/unicorn/vendor`），指令中断使用指令数预算；API 与注意事项见
+  [packages/unicorn/README.md](./packages/unicorn/README.md)。
 - **Host → Guest**：保存现场、注入参数、LR 指向哨兵地址 `0x0001_FFFF`，回调返回命中哨兵即停止本轮执行；同一时刻仅允许一层重入，其余事件排队。
 - **虚拟内存**：零页不映射用于捕获空指针；代码与 `.ext` 区 RWX；独立 RGB565 显存区；堆区与向下增长栈区。
 - **主循环**：由 `requestAnimationFrame` 驱动（约 60 FPS），处理定时器、网络、输入与显存提交。
@@ -82,6 +86,7 @@ pnpm typecheck    # 所有 workspace 包
 pnpm test         # Vitest（Node 环境）
 pnpm build        # 各库产物 + Web 静态站点
 pnpm preview      # 预览构建产物
+pnpm vendor:check # 校验 vendored Unicorn Wasm 产物的 SHA-256（不联网）
 ```
 
 单包操作：`pnpm --filter @gausszhou/mrp-core typecheck`。
@@ -91,7 +96,7 @@ pnpm preview      # 预览构建产物
 - **仅 Web**：宿主前端固定为浏览器 API；核心包保持 DOM-free，可在 Node 中测试。
 - **安全**：`.mrp` / `.ext` 视为不可信输入，不 `eval`、不执行宿主原生代码；零页不映射；校验 PC / LR；设置指令预算。
 - **样本**：真实商业 MRP 文件只放在 `.tmp/`（已 gitignore），不提交进仓库；测试使用自造合成样本。
-- **许可证**：项目整体 GPLv2（与 Unicorn Engine 一致）；第三方组件清单将列于 `NOTICE`。
+- **许可证**：项目整体 GPLv2（与 Unicorn Engine 一致）；第三方组件清单见 [NOTICE](./NOTICE)。
 
 ## 许可证
 
