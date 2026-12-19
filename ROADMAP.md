@@ -233,6 +233,9 @@ pal / unicorn ──▶ （零依赖）
 > 公开真实样本（`helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp`）的包解析正常，
 > 但其主程序 `start.mr` 是 Mythroad Lua 字节码，当前 ARM-only 运行时未实现 Lua VM /
 > 固件运行层，因此「真实样本进入可交互画面」尚未满足（详见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
+> 另有用户提供的 `植物大战僵尸.mrp`（`.tmp/roms/`，不提交）：112 条目 / 含重复
+> `start.mr` 与 `game.ext` 等 4 个 ARM 扩展；已据此支持重复条目名解析并加入
+> `pnpm e2e:real` 本地真实样本端到端检查，启动仍因 `start.mr` Lua 字节码阻塞。
 
 ---
 

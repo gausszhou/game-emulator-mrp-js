@@ -25,6 +25,7 @@
   - [ADR-0008](docs/adr/0008-async-network-and-web-audio.md)：异步网络事件与错误码、浏览器 WebSocket 驱动、Web Audio / AudioWorklet 输出与离线降级
   - [ADR-0009](docs/adr/0009-real-sample-compatibility-and-baseline.md)：真实样本 start.mr Lua 字节码发现、黑盒 API 追踪器、性能基线与显存回写优化
   - [ADR-0010](docs/adr/0010-release-engineering-and-safety-guards.md)：契约 / golden / 畸形输入 / 许可证头测试、gzip 输出上限、NOTICE 与 CI / Pages 发布护栏
+  - [ADR-0011](docs/adr/0011-duplicate-entries-and-pvz-e2e.md)：重复条目名后项覆盖、PvZ 真实样本发现与 e2e:real 端到端检查
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界
@@ -75,6 +76,7 @@ pnpm build
 pnpm build:pages
 pnpm trace:mrp test/fixtures/bench.mrp --frames 5
 pnpm profile:mrp test/fixtures/bench.mrp --frames 200
+pnpm e2e:real     # 本地真实样本（.tmp/roms/，不提交）端到端检查；blocked 时 exit 3
 pnpm dev          # apps/web
 pnpm preview
 ```

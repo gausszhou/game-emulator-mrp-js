@@ -120,6 +120,7 @@ pnpm demo:mrp     # 生成浏览器演示样本 apps/web/public/samples/hello.mr
 pnpm bench:mrp    # 生成性能基线合成样本 test/fixtures/bench.mrp
 pnpm trace:mrp test/fixtures/bench.mrp --frames 5 --json  # API 黑盒追踪（需先 build）
 pnpm profile:mrp <file.mrp> [--frames N] [--json] # 性能基线（需先 build）
+pnpm e2e:real     # 本地真实样本（默认 .tmp/roms/植物大战僵尸.mrp）端到端检查
 pnpm build:pages  # 按 GitHub Pages 子路径构建 apps/web
 ```
 

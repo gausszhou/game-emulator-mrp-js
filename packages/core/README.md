@@ -92,6 +92,9 @@ bridge.close();
 - `readEntry(name)`：读取并自动 gzip 解压；`streamEntry(name, { chunkSize? })`：
   按块流式解压（`DecompressionStream("gzip")`，默认 16 KiB 分块）；
   `readEntryRaw(name)`：读取原始（未解压）字节；
+- 条目名重复（真实 MRP 可能出现，如多段 `start.mr`）不再拒绝解析：保留全部 `entries`，
+  按后项覆盖前项建立名称查询（`getEntry` / `readEntry`），在 `diagnostics.warnings`
+  给出警告；
 - `inspectMrp(bytes)` / `formatMrpDiagnostics(diag)`：只解析不执行的结构诊断；
 - `gunzipStream(data, { chunkSize?, maxOutputBytes? })`：流式解压，默认输出上限
   64 MiB（`DEFAULT_GZIP_MAX_OUTPUT_BYTES`），超限抛 `RangeError` 防止 gzip 炸弹；

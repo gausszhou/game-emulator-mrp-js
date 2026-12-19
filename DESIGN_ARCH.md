@@ -254,6 +254,16 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - **扩展边界**：`docs/EXTENSIONS.md` 记录闭源插件的 GPLv2 风险与 Worker / 消息白名单
   隔离方案、API 覆盖优先级与「追加 API 表尾」纪律。
 
+**真实 PvZ 样本补充**（[ADR-0011](./adr/0011-duplicate-entries-and-pvz-e2e.md)）：
+
+- `.tmp/roms/植物大战僵尸.mrp`（267045 B，SHA-256 `32ffe2…6ae2`，不提交）头版本
+  3715、112 条目 / 112 区块；含重复 `start.mr` 与 `mrc_loader.ext` / `game.ext` /
+  `cfunction.ext` / `verdload.ext` 四个 `MRPGCMAP` ARM 扩展；
+- `MrpPackage` 允许重复条目名，查询按后项覆盖前项并给出警告（原 `DUPLICATE_ENTRY`
+  拒绝逻辑移除）；
+- 新增 `pnpm e2e:real` 本地真实样本端到端 CLI：结构诊断 → 会话创建 / 启动 / 逐帧；
+  当前 PvZ 在 create 阶段因 `UNSUPPORTED_START_MR` 返回退出码 3（Lua 字节码运行层缺失）。
+
 ---
 
 ## 8. 工程落地与防踩坑

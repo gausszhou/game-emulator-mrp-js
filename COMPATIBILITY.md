@@ -25,6 +25,7 @@
 | `helloworld.mrp` | [`jsz0402-hash/mrptool` samples](https://github.com/jsz0402-hash/mrptool) | 8354 | `ddb0d7e92411a357dfacb5edf3ffedb11ec36afe6002a6ea9e55371d7bab4fe0` |
 | `asm.mrp` | [`vmrp/vmrp` mrc/asm](https://github.com/vmrp/vmrp) | 3948 | `226f8ea41d3a89a2176feb20ca11d5084fff9e8aa2ddaaa46a64ecb8789ad03f` |
 | `gamedemo_sdk_240.mrp` | [`vmrp/MythroadSDK` samples](https://github.com/vmrp/MythroadSDK) | 34127 | `d9ef2de7c2c39e9a1b74df70af6ea6f839eb48a849604b845e93d9fcb7dc24fb` |
+| `植物大战僵尸.mrp`（PvZ） | `https://www.gausszhou.top/static/data/roms/mrp/植物大战僵尸.mrp` | 267045 | `32ffe253e448b66f7d3624c740bd84820dd5aea10c7e777e1b7f48e354ed6ae2` |
 
 解析结果：
 
@@ -40,6 +41,22 @@
   `MrpLoadError`（code `UNSUPPORTED_START_MR`）并给出明确提示，不再把
   `cfunction.ext` 误当主程序。
 
+### PvZ 样本补充（`.tmp/roms/植物大战僵尸.mrp`）
+
+- 头格式版本 3715，112 个条目 / 112 个数据区块（一致），CRC32 字段与本地计算不一致
+  （头部记录 `0x740f2b67`，解析器按警告容忍，条目数据仍可读）；
+- 含 **重复条目名 `start.mr`**：第一条 1018 B（解压后 2490 B，与 `hello.mrp` /
+  `asm.mrp` 的通用引导字节码完全相同），第二条 1514 B（解压后 3787 B 应用专属
+  Lua 字节码）；解析器现允许重复条目名并按后项覆盖前项（`getEntry` / `readEntry`
+  返回后项），在诊断中给出警告；这是由该真实样本发现的格式兼容点；
+- 含 4 个 ARM 扩展条目：`mrc_loader.ext`（解压 232 B）、`game.ext`（116492 B）、
+  `cfunction.ext`（16984 B）、`verdload.ext`（18984 B），均为 `MRPGCMAP` + ARM 代码，
+  内部字符串包含 `mrc_safeStorage_*`、`mrc_unicodeToGb2312`、`game.ext` /
+  `cfunction.ext` / `start.mr` / `shell.mr` 等 Mythroad 固件/加载器符号；它们提供
+  原生函数 / 系统能力，但应用主流程入口仍是 `start.mr` Lua 字节码；
+- 当前运行结果（`pnpm e2e:real`）：包结构诊断成功，启动在 `MrpSession.create`
+  阶段以 `UNSUPPORTED_START_MR` 阻塞（exit code 3），未执行任何 Guest 指令 / API。
+
 > 真实 MRP 还需要 `start.mr` 的 Lua 字节码解释器 / 固件运行层，以及 `cfunction.ext`
 > 的真实 `CMAP` 符号重定位与上下文；这是阶段 8 验收「真实样本进入可交互画面」尚未满足的
 > 根因，已记录在 ROADMAP 与 [ADR-0009](./docs/adr/0009-real-sample-compatibility-and-baseline.md)。
@@ -53,6 +70,7 @@ curl -L -o .tmp/samples/helloworld.mrp \
 pnpm inspect:mrp .tmp/samples/helloworld.mrp
 pnpm build
 pnpm trace:mrp .tmp/samples/helloworld.mrp --frames 5   # 现在返回 UNSUPPORTED_START_MR
+pnpm e2e:real                                            # 默认测 PvZ；blocked 时 exit 3
 ```
 
 ## 3. 黑盒 API 追踪器
