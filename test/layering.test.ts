@@ -10,7 +10,7 @@
  */
 
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -178,12 +178,23 @@ function sourceViolations(key: string): string[] {
         continue;
       }
 
-      // 内部相对导入必须带 .ts 后缀（web 允许样式等非脚本资源）
-      if (key !== "web" && !specifier.endsWith(".ts")) {
-        violations.push(`${rel}:${line} 内部相对导入缺少 .ts 后缀（"${specifier}"）`);
-      }
-      if (specifier.includes("..")) {
+      // 相对导入必须留在本包内、目标存在；内部 TS 导入带 .ts 后缀
+      //（web 允许样式/组件等资源，vendor/ 下的第三方构建产物允许 .cjs）。
+      const targetPath = resolve(dirname(file), specifier);
+      const packageRoot = resolve(packageDir(key));
+      if (
+        targetPath !== packageRoot &&
+        !targetPath.startsWith(packageRoot + sep)
+      ) {
         violations.push(`${rel}:${line} 相对导入不得越出本包（"${specifier}"）`);
+      } else if (!existsSync(targetPath)) {
+        violations.push(`${rel}:${line} 相对导入目标不存在（"${specifier}"）`);
+      } else if (
+        key !== "web" &&
+        !specifier.endsWith(".ts") &&
+        !targetPath.startsWith(join(packageRoot, "vendor") + sep)
+      ) {
+        violations.push(`${rel}:${line} 内部相对导入缺少 .ts 后缀（"${specifier}"）`);
       }
     }
 
