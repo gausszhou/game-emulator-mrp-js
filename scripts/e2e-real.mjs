@@ -1,0 +1,212 @@
+#!/usr/bin/env node
+/**
+ * MRP 模拟器 —— 真实样本端到端检查 CLI（本地 `.tmp/roms/`，样本不提交）。
+ *
+ * 本文件是自由软件：你可以依照自由软件基金会发布的 GNU 通用公共许可证
+ *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
+ * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
+ *
+ * 用法：
+ *   pnpm e2e:real [--sample <file.mrp>] [--frames N] [--budget N] [--json]
+ *
+ * 默认样本：`.tmp/roms/植物大战僵尸.mrp`（gitignore，不提交）。
+ * 流程：解析 + 结构诊断 → `MrpSession.create` → `start()` → 逐帧 `step()`；
+ * 启动/运行成功（进入 running 或正常 stopped）退出 0，格式不支持（如 start.mr
+ * 需要 Lua 字节码运行时）退出 3 并打印阻塞原因，其他错误退出 1。
+ */
+
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const coreEntry = resolve(repoRoot, "packages", "core", "dist", "index.js");
+const mrpEntry = resolve(repoRoot, "packages", "mrp", "dist", "index.js");
+const args = process.argv.slice(2);
+const json = args.includes("--json");
+
+function optionValue(name, fallback) {
+  const index = args.indexOf(name);
+  if (index === -1) return fallback;
+  const value = args[index + 1];
+  if (value === undefined || value.startsWith("--")) {
+    throw new RangeError(`${name} 缺少数值`);
+  }
+  return value;
+}
+
+let samplePath;
+let maxFrames;
+let budget;
+try {
+  samplePath = resolve(
+    process.cwd(),
+    optionValue("--sample", ".tmp/roms/植物大战僵尸.mrp"),
+  );
+  maxFrames = Number(optionValue("--frames", "120"));
+  budget = Number(optionValue("--budget", "1000000"));
+  if (!Number.isFinite(maxFrames) || maxFrames < 0) {
+    throw new RangeError("--frames 需要非负数字");
+  }
+  if (!Number.isFinite(budget) || budget <= 0) {
+    throw new RangeError("--budget 需要正数");
+  }
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(2);
+}
+
+if (!existsSync(coreEntry) || !existsSync(mrpEntry)) {
+  console.error("缺少 packages/{core,mrp}/dist：请先执行 `pnpm build`");
+  process.exit(2);
+}
+if (!existsSync(samplePath)) {
+  console.error(
+    `缺少真实样本：${samplePath}\n仅本地 .tmp/roms/ 存放，不提交；可用 --sample 指定其他路径。`,
+  );
+  process.exit(2);
+}
+
+const bytes = new Uint8Array(await readFile(samplePath));
+const sha256 = createHash("sha256").update(bytes).digest("hex");
+const { inspectMrp, parseMrp } = await import(coreEntry);
+const { MrpSession } = await import(mrpEntry);
+
+let inspection;
+let packageInfo;
+try {
+  inspection = inspectMrp(bytes);
+  const parsed = parseMrp(bytes);
+  const duplicateNames = parsed.entries
+    .map((entry) => entry.name)
+    .filter((name, index, all) => all.indexOf(name) !== index);
+  packageInfo = {
+    entries: parsed.entries.length,
+    blocks: parsed.blocks.length,
+    entriesMatchBlocks: parsed.diagnostics.entriesMatchBlocks,
+    crc32Valid: parsed.header.crc32Valid,
+    duplicateNames: [...new Set(duplicateNames)],
+    extensions: parsed.entries
+      .filter((entry) => /\.ext$/i.test(entry.name))
+      .map((entry) => entry.name),
+  };
+} catch (error) {
+  const report = {
+    sample: samplePath,
+    bytes: bytes.length,
+    sha256,
+    status: "invalid-package",
+    message: error instanceof Error ? error.message : String(error),
+  };
+  if (json) console.log(JSON.stringify(report, null, 2));
+  else console.error(`MRP 包解析失败：${report.message}`);
+  process.exit(1);
+}
+
+const report = {
+  sample: samplePath,
+  bytes: bytes.length,
+  sha256,
+  package: packageInfo,
+  warnings: inspection.diagnostics.warnings,
+};
+
+const startedAt = performance.now();
+let session;
+try {
+  session = await MrpSession.create({
+    packageBytes: bytes,
+    frameInstructionBudget: budget,
+  });
+  report.loadMs = performance.now() - startedAt;
+  const startAt = performance.now();
+  session.start();
+  report.startMs = performance.now() - startAt;
+  report.main = session.loader.main?.name ?? null;
+  report.extensionsLoaded = session.loader.extensions.map(
+    (extension) => extension.name,
+  );
+  const frameTimestamps = [];
+  for (let frame = 1; frame <= maxFrames && session.state === "running"; frame += 1) {
+    const at = performance.now();
+    session.step(at - startAt);
+    frameTimestamps.push(performance.now() - at);
+  }
+  report.state = session.state;
+  report.frames = session.frameCount;
+  report.exitCode = session.exitCode;
+  report.fault =
+    session.fault === undefined
+      ? undefined
+      : {
+          kind: session.fault.kind,
+          codeName: session.fault.codeName,
+          pc: session.fault.pc,
+          message: session.fault.message.split("\n")[0],
+        };
+  const trace = session.diagnostics().apiTrace;
+  report.trace = {
+    totalCalls: trace.totalCalls,
+    knownCalls: trace.knownCalls,
+    unknownCalls: trace.unknownCalls,
+    failedCalls: trace.failedCalls,
+    unknownApis: trace.unknownApis,
+  };
+  report.status =
+    session.state === "running" || session.state === "stopped"
+      ? "ran"
+      : "faulted";
+  report.frameStepMs =
+    frameTimestamps.length === 0
+      ? 0
+      : frameTimestamps.reduce((sum, value) => sum + value, 0) /
+        frameTimestamps.length;
+} catch (error) {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String(error.code)
+      : undefined;
+  report.status = code === "UNSUPPORTED_START_MR" ? "blocked" : "error";
+  report.code = code;
+  report.message = error instanceof Error ? error.message : String(error);
+} finally {
+  session?.dispose();
+}
+
+if (json) {
+  console.log(JSON.stringify(report, null, 2));
+} else {
+  console.log(`真实样本: ${report.sample}`);
+  console.log(`大小: ${report.bytes} 字节，SHA-256: ${report.sha256}`);
+  console.log(
+    `包结构: ${packageInfo.entries} 条目 / ${packageInfo.blocks} 区块，CRC32 有效=${packageInfo.crc32Valid}，条目/区块一致=${packageInfo.entriesMatchBlocks}`,
+  );
+  if (packageInfo.duplicateNames.length > 0) {
+    console.log(`重复条目（后项覆盖前项）: ${packageInfo.duplicateNames.join(", ")}`);
+  }
+  if (packageInfo.extensions.length > 0) {
+    console.log(`扩展条目: ${packageInfo.extensions.join(", ")}`);
+  }
+  for (const warning of report.warnings) console.log(`警告: ${warning}`);
+  if (report.status === "blocked" || report.status === "error") {
+    console.log(`启动结果: ${report.status}${report.code ? ` (${report.code})` : ""}`);
+    console.log(report.message);
+  } else {
+    console.log(
+      `启动结果: ${report.status}，主程序=${report.main ?? "(无)"}，状态=${report.state}，帧数=${report.frames}，退出码=${report.exitCode ?? "(无)"}`,
+    );
+    if (report.fault !== undefined) {
+      console.log(
+        `故障: ${report.fault.kind}/${report.fault.codeName} pc=0x${report.fault.pc.toString(16)} ${report.fault.message}`,
+      );
+    }
+    console.log(
+      `API: 总 ${report.trace.totalCalls} / 已知 ${report.trace.knownCalls} / 缺失 ${report.trace.unknownCalls} / 失败 ${report.trace.failedCalls}；每帧 step 均值 ${report.frameStepMs.toFixed(3)}ms`,
+    );
+  }
+}
+
+process.exitCode =
+  report.status === "ran" ? 0 : report.status === "blocked" ? 3 : 1;
