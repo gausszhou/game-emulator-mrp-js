@@ -15,3 +15,4 @@ export * from "./timers.ts";
 export * from "./font.ts";
 export * from "./ringBuffer.ts";
 export * from "./audio.ts";
+export * from "./network.ts";
