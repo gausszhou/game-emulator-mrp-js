@@ -14,6 +14,8 @@
 
 import {
   MrpSession,
+  type AudioFormat,
+  type AudioSink,
   type InputEvent,
   type MrpFrameResult,
   type MrpSessionOptions,
@@ -35,6 +37,9 @@ export interface ClientCallbacks {
   readonly onFrame?: (frame: FrameInfo) => void;
   readonly onState?: (state: StateInfo) => void;
   readonly onError?: (message: string) => void;
+  readonly onAudio?: (samples: Int16Array, format: AudioFormat) => void;
+  readonly onAudioStop?: () => void;
+  readonly onAudioVolume?: (volume: number) => void;
 }
 
 export interface LoadResult extends LoadedInfo {
@@ -52,6 +57,8 @@ export interface EmulatorClient {
   /** 请求推进一帧（只有 running 状态会生效；Worker 路径带背压）。 */
   tick(timestamp: number): void;
   enqueueInput(events: readonly InputEvent[]): void;
+  /** 宿主音频开关：关闭时丢弃后续音频并清空播放队列。 */
+  setAudioEnabled(enabled: boolean): void;
   diagnostics(): Promise<SessionDiagnostics>;
   dispose(): void;
 }
@@ -107,6 +114,8 @@ export class LocalEmulatorClient implements EmulatorClient {
   readonly #callbacks: ClientCallbacks;
   #session: MrpSession | undefined;
   #loadCounter = 0;
+  #audioEnabled = true;
+  #audioSink: AudioSink | undefined;
 
   constructor(callbacks: ClientCallbacks = {}) {
     this.#callbacks = callbacks;
@@ -119,8 +128,22 @@ export class LocalEmulatorClient implements EmulatorClient {
   async load(bytes: Uint8Array, options: LoadOptions = {}): Promise<LoadResult> {
     this.#session?.dispose();
     this.#session = undefined;
+    const audioSink: AudioSink = {
+      play: (samples, format) => {
+        if (!this.#audioEnabled) return;
+        this.#callbacks.onAudio?.(new Int16Array(samples), format);
+      },
+      stop: () => {
+        this.#callbacks.onAudioStop?.();
+      },
+      setVolume: (volume) => {
+        this.#callbacks.onAudioVolume?.(volume);
+      },
+    };
+    this.#audioSink = audioSink;
     const createOptions: MrpSessionOptions = {
       packageBytes: new Uint8Array(bytes),
+      audio: audioSink,
       ...(options.frameInstructionBudget !== undefined
         ? { frameInstructionBudget: options.frameInstructionBudget }
         : {}),
@@ -194,6 +217,11 @@ export class LocalEmulatorClient implements EmulatorClient {
     } catch (error) {
       this.#emitError(errorMessage(error));
     }
+  }
+
+  setAudioEnabled(enabled: boolean): void {
+    this.#audioEnabled = enabled;
+    if (!enabled) this.#audioSink?.stop();
   }
 
   async diagnostics(): Promise<SessionDiagnostics> {
@@ -342,6 +370,11 @@ export class WorkerEmulatorClient implements EmulatorClient {
     this.#post({ type: "input", events: [...events] });
   }
 
+  setAudioEnabled(enabled: boolean): void {
+    if (this.#disposed) return;
+    this.#post({ type: "audio-enabled", enabled });
+  }
+
   diagnostics(): Promise<SessionDiagnostics> {
     if (this.#disposed) return Promise.reject(new Error("客户端已释放"));
     const requestId = this.#nextRequestId++;
@@ -429,6 +462,19 @@ export class WorkerEmulatorClient implements EmulatorClient {
           this.#pendingDiagnostics.delete(message.requestId);
           pending.resolve(message.diagnostics);
         }
+        return;
+      }
+      case "audio": {
+        const samples = new Int16Array(message.samples);
+        this.#callbacks.onAudio?.(samples, message.format);
+        return;
+      }
+      case "audio-stop": {
+        this.#callbacks.onAudioStop?.();
+        return;
+      }
+      case "audio-volume": {
+        this.#callbacks.onAudioVolume?.(message.volume);
         return;
       }
       case "error": {

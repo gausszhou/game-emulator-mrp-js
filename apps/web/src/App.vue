@@ -28,6 +28,7 @@ import {
 import { shouldTickFrame, type FrameRateCap } from "./loop.ts";
 import { formatDiagnosticsReport } from "./diagnosticsReport.ts";
 import { resolveHostShortcut } from "./shortcuts.ts";
+import { WebAudioSink, type WebAudioSinkStats } from "./audioOutput.ts";
 import {
   openSampleLibrary,
   type SampleStore,
@@ -61,6 +62,9 @@ const errorMessage = ref<string | null>(null);
 const diagnosticsText = ref("");
 const diagnosticsError = ref<string | null>(null);
 const notice = ref<string | null>(null);
+const audioEnabled = ref(true);
+const audioStats = shallowRef<WebAudioSinkStats | null>(null);
+const online = ref(true);
 const library = ref<SampleSummary[]>([]);
 const libraryBackend = ref<SampleStore["backend"]>("memory");
 const busy = ref(false);
@@ -89,6 +93,8 @@ let currentBytes: Uint8Array | null = null;
 let rafHandle = 0;
 let lastTickAt: number | undefined;
 let resizeObserver: ResizeObserver | null = null;
+let audioSink: WebAudioSink | null = null;
+let audioStatsTimer: number | undefined;
 const ZOOM_LEVELS = [0.5, 1, 2, 3] as const;
 
 const stateLabel = computed(() => {
@@ -139,11 +145,23 @@ const keymapSummary = computed(() => {
     .join("  ");
 });
 
+const audioStatsText = computed(() => {
+  if (!audioEnabled.value) return "音频：已关闭（宿主静音）";
+  const stats = audioStats.value;
+  if (stats === null) return "音频：等待首段 PCM";
+  if (stats.error !== undefined) return `音频：不可用（${stats.error}）`;
+  const state = stats.ready ? "运行中" : "待启动";
+  return `音频：${state} · 播放 ${stats.playedFrames} 帧 · 欠载 ${stats.underrunFrames} 帧 · 上溢 ${stats.overrunChunks} 块`;
+});
+
 function createCallbacks(): ClientCallbacks {
   return {
     onFrame: handleFrame,
     onState: handleState,
     onError: handleClientError,
+    onAudio: (samples, format) => audioSink?.play(samples, format),
+    onAudioStop: () => audioSink?.stop(),
+    onAudioVolume: (volume) => audioSink?.setVolume(volume),
   };
 }
 
@@ -490,6 +508,27 @@ function onKeymapChange(): void {
   keyboardHandle?.setKeymap(keymap.value);
 }
 
+function refreshAudioStats(): void {
+  if (audioSink === null) return;
+  audioSink.requestStats();
+  audioStats.value = audioSink.getStats();
+}
+
+function onAudioEnabledChange(): void {
+  audioSink?.setEnabled(audioEnabled.value);
+  client?.setAudioEnabled(audioEnabled.value);
+  audioStats.value = audioSink?.getStats() ?? null;
+}
+
+function onOnline(): void {
+  online.value = true;
+}
+
+function onOffline(): void {
+  online.value = false;
+  notice.value = "当前浏览器处于离线状态：网络连接将失败";
+}
+
 function adjustZoom(direction: 1 | -1): void {
   const index = ZOOM_LEVELS.indexOf(zoom.value as (typeof ZOOM_LEVELS)[number]);
   const next = Math.min(
@@ -563,6 +602,18 @@ onMounted(async () => {
     inputQueue,
     { keymap: keymap.value },
   );
+  online.value =
+    typeof navigator === "undefined" || navigator.onLine !== false;
+  window.addEventListener("online", onOnline);
+  window.addEventListener("offline", onOffline);
+  audioSink = new WebAudioSink({
+    onError: (message) => {
+      errorMessage.value = `音频初始化失败：${message}`;
+      audioStats.value = audioSink?.getStats() ?? null;
+    },
+  });
+  audioSink.setEnabled(audioEnabled.value);
+  audioStatsTimer = window.setInterval(refreshAudioStats, 500);
   client = createEmulatorClient();
   try {
     store = await openSampleLibrary();
@@ -585,6 +636,12 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(rafHandle);
   window.removeEventListener("resize", updateLayoutAndRedraw);
   window.removeEventListener("keydown", onHostShortcut);
+  window.removeEventListener("online", onOnline);
+  window.removeEventListener("offline", onOffline);
+  if (audioStatsTimer !== undefined) {
+    window.clearInterval(audioStatsTimer);
+    audioStatsTimer = undefined;
+  }
   resizeObserver?.disconnect();
   resizeObserver = null;
   detachPointer();
@@ -592,6 +649,8 @@ onBeforeUnmount(() => {
   keyboardHandle = null;
   client?.dispose();
   client = null;
+  audioSink?.dispose();
+  audioSink = null;
   presenter = null;
 });
 </script>
@@ -620,6 +679,8 @@ onBeforeUnmount(() => {
         <span class="meta">{{ screenWidth }}×{{ screenHeight }}</span>
         <span class="meta" data-testid="backend">样本库：{{ backendLabel }}</span>
         <span v-if="loadedName" class="meta" data-testid="loaded-name">{{ loadedName }}</span>
+        <span class="meta" data-testid="audio-status">{{ audioStatsText }}</span>
+        <span v-if="!online" class="badge offline" data-testid="offline">离线</span>
       </div>
     </header>
 
@@ -748,7 +809,20 @@ onBeforeUnmount(() => {
               <input v-model="showKeypad" type="checkbox" data-testid="show-keypad" />
               显示虚拟按键
             </label>
+            <label class="check">
+              <input
+                v-model="audioEnabled"
+                type="checkbox"
+                data-testid="audio-enabled"
+                @change="onAudioEnabledChange"
+              />
+              启用宿主音频输出
+            </label>
           </div>
+          <p class="hint" data-testid="audio-stats">{{ audioStatsText }}</p>
+          <p v-if="!online" class="hint" data-testid="offline-hint">
+            当前浏览器处于离线状态：网络连接会失败并报告 HOST_UNAVAILABLE，模拟器与本地样本仍可正常运行。
+          </p>
           <p class="hint">当前键盘映射：{{ keymapSummary }}</p>
           <p class="hint">
             Guest 按键：方向键移动，Enter / 空格确认，Esc / 返回退出示例。

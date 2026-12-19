@@ -1,0 +1,461 @@
+/**
+ * MRP 模拟器 —— Web Audio 输出（AudioWorklet 播放队列 + 重采样 + 宿主开关）。
+ *
+ * 本文件是自由软件：你可以依照自由软件基金会发布的 GNU 通用公共许可证
+ *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
+ * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
+ *
+ * `WebAudioSink` 实现 `@gausszhou/mrp-pal` 的 `AudioSink`：
+ *   - 首次播放时懒创建 `AudioContext`（自动播放策略要求用户手势，页面「启动」
+ *     按钮已产生交互）、`GainNode` 与 `AudioWorkletNode`（处理器名 `mrp-audio`）；
+ *   - Guest PCM（有符号 16 位小端、1–2 声道）先转换为 Float32 声道并在主线程线性
+ *     重采样到 `AudioContext.sampleRate`，再通过 MessagePort 发送到 AudioWorklet；
+ *   - 处理器内的 `MrpAudioQueue` 负责上溢（超过 maxQueuedSeconds 丢弃整块并计数）
+ *     与欠载（静音补齐并计数），定期向主线程回报统计；
+ *   - `setEnabled()` 作为宿主音频开关：关闭时增益置 0、清空待发送队列与处理器
+ *     队列，并丢弃后续到达的 PCM；`setVolume()` 映射 Guest 音量到增益。
+ *
+ * 与浏览器 API 的接触通过可注入的 `AudioHost` 抽象完成，Node 测试可用假实现。
+ */
+
+import type { AudioFormat, AudioSink } from "@gausszhou/mrp";
+import type { MrpAudioStats } from "./audio/mrp-audio-processor.js";
+import processorUrl from "./audio/mrp-audio-processor.js?url";
+
+export interface AudioParamLike {
+  value: number;
+}
+
+export interface GainNodeLike {
+  readonly gain: AudioParamLike;
+  connect(destination: unknown): unknown;
+  disconnect?(): void;
+}
+
+export interface AudioWorkletPortLike {
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+  onmessage: ((event: { data: unknown }) => void) | null;
+}
+
+export interface AudioWorkletNodeLike {
+  readonly port: AudioWorkletPortLike;
+  connect(destination: unknown): unknown;
+  disconnect?(): void;
+}
+
+export interface AudioContextLike {
+  readonly sampleRate: number;
+  readonly state?: string;
+  readonly destination: unknown;
+  readonly audioWorklet: { addModule(url: string): Promise<void> };
+  createGain(): GainNodeLike;
+  resume?(): Promise<void>;
+  close?(): Promise<void>;
+}
+
+export interface WorkletNodeOptions {
+  readonly numberOfInputs: number;
+  readonly numberOfOutputs: number;
+  readonly outputChannelCount: readonly number[];
+  readonly processorOptions: { readonly maxQueuedFrames: number };
+}
+
+export interface AudioHost {
+  createContext(): AudioContextLike;
+  createWorkletNode(
+    context: AudioContextLike,
+    name: string,
+    options: WorkletNodeOptions,
+  ): AudioWorkletNodeLike;
+  resolveProcessorUrl(): string;
+}
+
+export interface WebAudioSinkOptions {
+  readonly host?: AudioHost;
+  /** 处理器最大缓冲秒数（上溢阈值），默认 1 秒。 */
+  readonly maxQueuedSeconds?: number;
+  /** 初始化/播放失败时回调（只回调一次）。 */
+  readonly onError?: (message: string) => void;
+}
+
+export interface WebAudioSinkStats extends MrpAudioStats {
+  readonly ready: boolean;
+  readonly enabled: boolean;
+  readonly volume: number;
+  readonly contextState: string;
+  readonly pendingChunks: number;
+  readonly sentChunks: number;
+  readonly droppedWhenDisabled: number;
+  readonly droppedOverflowChunks: number;
+  readonly error: string | undefined;
+}
+
+const DEFAULT_MAX_QUEUED_SECONDS = 1;
+
+function defaultAudioHost(): AudioHost {
+  return {
+    createContext(): AudioContextLike {
+      if (typeof AudioContext === "undefined") {
+        throw new Error("当前环境没有 Web Audio API（AudioContext）");
+      }
+      return new AudioContext() as unknown as AudioContextLike;
+    },
+    createWorkletNode(context, name, options): AudioWorkletNodeLike {
+      return new AudioWorkletNode(
+        context as unknown as BaseAudioContext,
+        name,
+        {
+          numberOfInputs: options.numberOfInputs,
+          numberOfOutputs: options.numberOfOutputs,
+          outputChannelCount: [...options.outputChannelCount],
+          processorOptions: options.processorOptions,
+        },
+      ) as unknown as AudioWorkletNodeLike;
+    },
+    resolveProcessorUrl(): string {
+      return processorUrl;
+    },
+  };
+}
+
+function assertChannels(channels: number): void {
+  if (!Number.isInteger(channels) || channels < 1 || channels > 2) {
+    throw new RangeError(`声道数非法：${String(channels)}（只支持 1 或 2）`);
+  }
+}
+
+/** 有符号 16 位交错 PCM → 每声道 Float32（归一化到 [-1, 1)）。 */
+export function pcmToFloatChannels(
+  samples: Int16Array,
+  channels: number,
+): Float32Array[] {
+  assertChannels(channels);
+  const frames = Math.floor(samples.length / channels);
+  const output = Array.from({ length: channels }, () => new Float32Array(frames));
+  for (let frame = 0; frame < frames; frame += 1) {
+    for (let channel = 0; channel < channels; channel += 1) {
+      output[channel]![frame] = (samples[frame * channels + channel] ?? 0) / 32768;
+    }
+  }
+  return output;
+}
+
+/** 线性插值重采样到指定帧数；空输入返回静音（或空）声道。 */
+export function resampleFloatChannels(
+  channels: readonly Float32Array[],
+  targetFrames: number,
+): Float32Array[] {
+  if (!Number.isInteger(targetFrames) || targetFrames < 0) {
+    throw new RangeError(`targetFrames 必须是非负整数：${String(targetFrames)}`);
+  }
+  if (channels.length === 0) return [];
+  const source = channels[0]!;
+  const sourceFrames = source.length;
+  if (sourceFrames === 0) {
+    return channels.map(() => new Float32Array(targetFrames));
+  }
+  if (targetFrames === sourceFrames) {
+    return channels.map((channel) => channel.slice());
+  }
+  const ratio = sourceFrames / targetFrames;
+  return channels.map((channel) => {
+    const output = new Float32Array(targetFrames);
+    for (let index = 0; index < targetFrames; index += 1) {
+      const position = index * ratio;
+      const lower = Math.min(sourceFrames - 1, Math.floor(position));
+      const upper = Math.min(sourceFrames - 1, lower + 1);
+      const fraction = position - lower;
+      const a = channel[lower] ?? 0;
+      const b = channel[upper] ?? a;
+      output[index] = a + (b - a) * fraction;
+    }
+    return output;
+  });
+}
+
+/** PCM（有符号 16 位）→ Float32 声道并重采样到目标采样率。 */
+export function resamplePcmToFloatChannels(
+  samples: Int16Array,
+  channels: number,
+  sourceRate: number,
+  targetRate: number,
+): Float32Array[] {
+  assertChannels(channels);
+  if (!Number.isFinite(sourceRate) || sourceRate <= 0) {
+    throw new RangeError(`sourceRate 非法：${String(sourceRate)}`);
+  }
+  if (!Number.isFinite(targetRate) || targetRate <= 0) {
+    throw new RangeError(`targetRate 非法：${String(targetRate)}`);
+  }
+  const floats = pcmToFloatChannels(samples, channels);
+  if (sourceRate === targetRate) return floats;
+  const frames = floats[0]?.length ?? 0;
+  if (frames === 0) return floats;
+  const targetFrames = Math.max(1, Math.round((frames * targetRate) / sourceRate));
+  return resampleFloatChannels(floats, targetFrames);
+}
+
+const INITIAL_STATS: MrpAudioStats = {
+  queuedFrames: 0,
+  playedFrames: 0,
+  underrunFrames: 0,
+  overrunChunks: 0,
+  overrunFrames: 0,
+  maxFrames: 0,
+};
+
+export class WebAudioSink implements AudioSink {
+  readonly #host: AudioHost;
+  readonly #maxQueuedSeconds: number;
+  readonly #onError: ((message: string) => void) | undefined;
+  #context: AudioContextLike | undefined;
+  #gain: GainNodeLike | undefined;
+  #node: AudioWorkletNodeLike | undefined;
+  #initFailed = false;
+  #error: string | undefined;
+  #pending: Float32Array[][] = [];
+  #pendingFrames = 0;
+  #enabled = true;
+  #volume = 1;
+  #maxPendingFrames = 0;
+  #sentChunks = 0;
+  #droppedWhenDisabled = 0;
+  #droppedOverflowChunks = 0;
+  #lastStats: MrpAudioStats = INITIAL_STATS;
+  #disposed = false;
+
+  constructor(options: WebAudioSinkOptions = {}) {
+    this.#host = options.host ?? defaultAudioHost();
+    this.#maxQueuedSeconds =
+      options.maxQueuedSeconds ?? DEFAULT_MAX_QUEUED_SECONDS;
+    if (!Number.isFinite(this.#maxQueuedSeconds) || this.#maxQueuedSeconds <= 0) {
+      throw new RangeError(
+        `maxQueuedSeconds 必须是正数：${String(this.#maxQueuedSeconds)}`,
+      );
+    }
+    this.#onError = options.onError;
+  }
+
+  get enabled(): boolean {
+    return this.#enabled;
+  }
+
+  get volume(): number {
+    return this.#volume;
+  }
+
+  get ready(): boolean {
+    return this.#node !== undefined;
+  }
+
+  get contextState(): string {
+    return this.#context?.state ?? "uninitialized";
+  }
+
+  setEnabled(enabled: boolean): void {
+    if (this.#disposed) return;
+    this.#enabled = enabled;
+    this.#applyGain();
+    if (!enabled) {
+      this.#pending = [];
+      this.#pendingFrames = 0;
+      this.#postControl({ type: "reset" });
+    }
+  }
+
+  setVolume(volume: number): void {
+    if (typeof volume !== "number" || !Number.isFinite(volume)) {
+      throw new RangeError(`音量必须是有限数字：${String(volume)}`);
+    }
+    this.#volume = Math.min(1, Math.max(0, volume));
+    this.#applyGain();
+  }
+
+  play(samples: Int16Array, format: AudioFormat): void {
+    if (this.#disposed || !this.#enabled) {
+      this.#droppedWhenDisabled += 1;
+      return;
+    }
+    const context = this.#ensureContext();
+    if (context === null) return;
+    let channels: Float32Array[];
+    try {
+      channels = resamplePcmToFloatChannels(
+        samples,
+        format.channels,
+        format.sampleRate,
+        context.sampleRate,
+      );
+    } catch (error) {
+      this.#fail(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    const frames = channels[0]?.length ?? 0;
+    if (frames === 0) return;
+    if (this.#node !== undefined) {
+      this.#sendChunk(channels);
+    } else {
+      this.#pending.push(channels);
+      this.#pendingFrames += frames;
+      while (this.#pendingFrames > this.#maxPendingFrames && this.#pending.length > 0) {
+        const dropped = this.#pending.shift();
+        if (dropped !== undefined) {
+          this.#pendingFrames -= dropped[0]?.length ?? 0;
+          this.#droppedOverflowChunks += 1;
+        }
+      }
+    }
+    if (typeof context.resume === "function") {
+      try {
+        void context.resume().catch(() => {
+          // 自动播放策略阻止时保持静默，等待下一次用户手势
+        });
+      } catch {
+        // 某些实现返回非 Promise
+      }
+    }
+  }
+
+  stop(): void {
+    this.#pending = [];
+    this.#pendingFrames = 0;
+    this.#postControl({ type: "reset" });
+  }
+
+  requestStats(): void {
+    this.#postControl({ type: "stats" });
+  }
+
+  getStats(): WebAudioSinkStats {
+    return {
+      ...this.#lastStats,
+      ready: this.#node !== undefined,
+      enabled: this.#enabled,
+      volume: this.#volume,
+      contextState: this.contextState,
+      pendingChunks: this.#pending.length,
+      sentChunks: this.#sentChunks,
+      droppedWhenDisabled: this.#droppedWhenDisabled,
+      droppedOverflowChunks: this.#droppedOverflowChunks,
+      error: this.#error,
+    };
+  }
+
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.#pending = [];
+    this.#pendingFrames = 0;
+    try {
+      this.#node?.disconnect?.();
+      this.#gain?.disconnect?.();
+    } catch {
+      // 节点可能已断开
+    }
+    const context = this.#context;
+    this.#context = undefined;
+    this.#gain = undefined;
+    this.#node = undefined;
+    if (context !== undefined && typeof context.close === "function") {
+      try {
+        void context.close().catch(() => {
+          // 忽略关闭错误
+        });
+      } catch {
+        // 忽略同步关闭错误
+      }
+    }
+  }
+
+  #ensureContext(): AudioContextLike | null {
+    if (this.#initFailed) return null;
+    if (this.#context !== undefined) return this.#context;
+    try {
+      const context = this.#host.createContext();
+      const gain = context.createGain();
+      this.#context = context;
+      this.#gain = gain;
+      this.#maxPendingFrames = Math.max(
+        1,
+        Math.floor(context.sampleRate * this.#maxQueuedSeconds),
+      );
+      this.#applyGain();
+      gain.connect(context.destination);
+      void this.#initializeWorklet(context, gain);
+      return context;
+    } catch (error) {
+      this.#fail(error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  }
+
+  async #initializeWorklet(
+    context: AudioContextLike,
+    gain: GainNodeLike,
+  ): Promise<void> {
+    try {
+      await context.audioWorklet.addModule(this.#host.resolveProcessorUrl());
+      if (this.#disposed) return;
+      const node = this.#host.createWorkletNode(context, "mrp-audio", {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        processorOptions: {
+          maxQueuedFrames: Math.max(
+            1,
+            Math.floor(context.sampleRate * this.#maxQueuedSeconds),
+          ),
+        },
+      });
+      node.port.onmessage = (event) => {
+        const data = event.data as
+          | ({ type?: string } & Partial<MrpAudioStats>)
+          | undefined;
+        if (data?.type !== "stats") return;
+        this.#lastStats = {
+          queuedFrames: data.queuedFrames ?? 0,
+          playedFrames: data.playedFrames ?? 0,
+          underrunFrames: data.underrunFrames ?? 0,
+          overrunChunks: data.overrunChunks ?? 0,
+          overrunFrames: data.overrunFrames ?? 0,
+          maxFrames: data.maxFrames ?? 0,
+        };
+      };
+      node.connect(gain);
+      this.#node = node;
+      const pending = this.#pending;
+      this.#pending = [];
+      this.#pendingFrames = 0;
+      for (const channels of pending) this.#sendChunk(channels);
+    } catch (error) {
+      this.#fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  #sendChunk(channels: Float32Array[]): void {
+    const node = this.#node;
+    if (node === undefined) return;
+    const transfers = channels.map((channel) => channel.buffer as ArrayBuffer);
+    node.port.postMessage({ type: "chunk", channels }, transfers);
+    this.#sentChunks += 1;
+  }
+
+  #postControl(message: { readonly type: "reset" | "stats" }): void {
+    this.#node?.port.postMessage(message);
+  }
+
+  #applyGain(): void {
+    if (this.#gain !== undefined) {
+      this.#gain.gain.value = this.#enabled ? this.#volume : 0;
+    }
+  }
+
+  #fail(message: string): void {
+    if (this.#initFailed) return;
+    this.#initFailed = true;
+    this.#error = message;
+    this.#pending = [];
+    this.#pendingFrames = 0;
+    this.#onError?.(message);
+  }
+}

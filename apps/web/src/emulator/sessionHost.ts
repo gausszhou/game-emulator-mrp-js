@@ -12,6 +12,8 @@
 
 import {
   MrpSession,
+  type AudioFormat,
+  type AudioSink,
   type MrpFrameResult,
   type NetworkDriver,
   type MrpSessionOptions,
@@ -90,12 +92,30 @@ export class SessionWorkerHost {
   readonly #createNetworkDriver: () => NetworkDriver;
   #session: MrpSession | undefined;
   #disposed = false;
+  #audioEnabled = true;
+  readonly #audioSink: AudioSink;
 
   constructor(options: SessionWorkerHostOptions) {
     this.#post = options.post;
     this.#createSession = options.createSession ?? MrpSession.create;
     this.#createNetworkDriver =
       options.createNetworkDriver ?? (() => new BrowserNetworkDriver());
+    this.#audioSink = {
+      play: (samples, format: AudioFormat) => {
+        if (!this.#audioEnabled) return;
+        const copy = new Int16Array(samples);
+        this.#post(
+          { type: "audio", samples: copy.buffer as ArrayBuffer, format },
+          [copy.buffer as ArrayBuffer],
+        );
+      },
+      stop: () => {
+        this.#post({ type: "audio-stop" });
+      },
+      setVolume: (volume) => {
+        this.#post({ type: "audio-volume", volume });
+      },
+    };
   }
 
   get hasSession(): boolean {
@@ -158,6 +178,11 @@ export class SessionWorkerHost {
           });
           return;
         }
+        case "audio-enabled": {
+          this.#audioEnabled = command.enabled;
+          if (!command.enabled) this.#post({ type: "audio-stop" });
+          return;
+        }
         case "dispose": {
           this.#session?.dispose();
           this.#session = undefined;
@@ -203,6 +228,7 @@ export class SessionWorkerHost {
       ...(options?.width !== undefined ? { width: options.width } : {}),
       ...(options?.height !== undefined ? { height: options.height } : {}),
       networkDriver: this.#createNetworkDriver(),
+      audio: this.#audioSink,
     });
     this.#session = session;
     const info: LoadedInfo = {

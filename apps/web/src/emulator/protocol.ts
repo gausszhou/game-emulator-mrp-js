@@ -14,6 +14,7 @@
  */
 
 import type {
+  AudioFormat,
   DirtyRegion,
   InputEvent,
   SessionDiagnostics,
@@ -42,6 +43,7 @@ export type EmulatorCommand =
   | { readonly type: "input"; readonly events: readonly InputEvent[] }
   | { readonly type: "step"; readonly timestamp: number }
   | { readonly type: "diagnostics"; readonly requestId: number }
+  | { readonly type: "audio-enabled"; readonly enabled: boolean }
   | { readonly type: "dispose" };
 
 export interface PixelsPayload {
@@ -95,6 +97,13 @@ export type EmulatorResponse =
       readonly requestId: number;
       readonly diagnostics: SessionDiagnostics;
     }
+  | {
+      readonly type: "audio";
+      readonly samples: ArrayBuffer;
+      readonly format: AudioFormat;
+    }
+  | { readonly type: "audio-stop" }
+  | { readonly type: "audio-volume"; readonly volume: number }
   | {
       readonly type: "error";
       readonly message: string;
