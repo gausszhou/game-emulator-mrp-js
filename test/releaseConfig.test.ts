@@ -41,6 +41,7 @@ describe("CI / Pages 发布配置", () => {
       "pnpm test",
       "pnpm build:pages",
       "actions/configure-pages@v5",
+      "enablement: true",
       "actions/upload-pages-artifact@v3",
       "actions/deploy-pages@v4",
       "path: apps/web/dist",

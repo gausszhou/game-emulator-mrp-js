@@ -129,6 +129,11 @@ pnpm build:pages  # 按 GitHub Pages 子路径构建 apps/web
 `.github/workflows/deploy.yml`（GitHub Pages）。后续扩展评估见
 [docs/EXTENSIONS.md](./docs/EXTENSIONS.md)。
 
+> GitHub Pages 首次部署：工作流使用 `actions/configure-pages@v5` 的
+> `enablement: true` 自动尝试启用 Pages；如果仓库或组织策略禁止 API 自动启用，
+> 请在 GitHub 仓库 `Settings → Pages` 将 Source 设为 **GitHub Actions**，再重新运行
+> Deploy Web 工作流。
+
 单包操作：`pnpm --filter @gausszhou/mrp-core typecheck`。
 
 ## 约定与边界

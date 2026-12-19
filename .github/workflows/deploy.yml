@@ -40,7 +40,11 @@ jobs:
       # --mode pages 会把 base 设成 /game-emulator-mrp-js/（见 apps/web/vite.config.ts）
       - run: pnpm build:pages
 
+      # 首次部署时自动启用 Pages（需要 pages: write；若组织策略禁止自动启用，
+      # 需在仓库 Settings → Pages 中手动把 Source 设为 GitHub Actions）。
       - uses: actions/configure-pages@v5
+        with:
+          enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/web/dist

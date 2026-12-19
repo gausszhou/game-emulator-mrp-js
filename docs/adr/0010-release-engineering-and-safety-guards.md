@@ -64,6 +64,9 @@ accepted
   `pages: write` / `id-token: write`；concurrency 组 `pages`（不取消排队部署）；
   install → vendor:check → typecheck → test → build:pages → configure-pages →
   upload-pages-artifact(`apps/web/dist`) → deploy-pages。
+  `configure-pages@v5` 配置 `enablement: true`，在仓库尚未开启 Pages 时尝试通过
+  API 启用（需要 `pages: write`）；若组织策略禁止自动启用，需在仓库 Settings →
+  Pages 手动把 Source 设为 GitHub Actions。
 
 ### 5. 后续扩展边界
 
