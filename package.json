@@ -24,7 +24,8 @@
     "trace:mrp": "node scripts/trace-mrp.mjs",
     "profile:mrp": "node scripts/profile-mrp.mjs",
     "e2e:real": "node scripts/e2e-real.mjs",
-    "build:pages": "pnpm --filter @gausszhou/mrp-web build:pages"
+    "build:pages": "pnpm --filter @gausszhou/mrp-web build:pages",
+    "lua:mrp": "node scripts/run-lua-mrp.mjs"
   },
   "devDependencies": {
     "typescript": "catalog:",
