@@ -1,0 +1,96 @@
+# MRP Emulator (TypeScript / Web)
+
+面向现代浏览器的 **Mythroad Runtime Platform（MRP）模拟器**设计仓库：让早期功能机上的 `.mrp` 应用在 Web 平台上运行。
+
+设计核心不是"仿真硬件"，而是**虚拟内存管理 + 双向 ABI 桥接 + Mythroad 运行时重构**：指令执行复用 Unicorn Engine 的 Wasm 构建，模拟器主体通过 Emscripten 编译为 Wasm 在浏览器中运行。
+
+> **当前状态：设计阶段。** 仓库目前只有架构、路线图与 ADR 文档，尚未开始编码。
+>
+> - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
+> - 工程采用 pnpm workspace 分包管理（[ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md)）
+
+## 文档导航
+
+| 文档 | 内容 |
+|---|---|
+| [DESIGN_ARCH.md](./DESIGN_ARCH.md) | 架构设计基线：四层结构、虚拟内存布局、双向 ABI 桥接、HLE 服务、包加载、工程结构 |
+| [ROADMAP.md](./ROADMAP.md) | 开发路线图：阶段 0–9、里程碑、测试与验收、风险 |
+| [docs/adr/README.md](./docs/adr/README.md) | 架构决策记录（ADR）索引与写作约定 |
+| [LICENSE](./LICENSE) | GPLv2 许可证全文 |
+
+## 架构总览
+
+```text
++-------------------------------------------------------------------+
+|  4. 宿主前端层 (Web Frontend / HAL)                                |
+|     Web Canvas / Web Audio / 键盘与触摸输入 / 虚拟键盘 / VFS       |
++-------------------------------------------------------------------+
+|  3. Mythroad 运行时服务层 (HLE Services)                          |
+|     图形绘制(RGB565) | 定时器调度 | 异步网络状态机 | 字体 | 音频   |
++-------------------------------------------------------------------+
+|  2. 虚拟内存与 ABI 桥接层 (MMU & Bridge - 核心枢纽)                 |
+|     内存分区映射 | 伪造函数表(Jump Table) | 回调重入栈帧管理        |
++-------------------------------------------------------------------+
+|  1. CPU 仿真内核层 (CPU Backend)                                   |
+|     Unicorn Engine (Wasm 构建, ARMv5TE + Thumb 模式)               |
++-------------------------------------------------------------------+
+```
+
+- **Guest → Host**：跳板区为每个系统函数分配唯一地址，通过 `UC_HOOK_CODE` 拦截并按 AAPCS 解码参数，结果写回 R0。
+- **Host → Guest**：保存现场、注入参数、LR 指向哨兵地址 `0x0001_FFFF`，回调返回命中哨兵即停止本轮执行；同一时刻仅允许一层重入，其余事件排队。
+- **虚拟内存**：零页不映射用于捕获空指针；代码与 `.ext` 区 RWX；独立 RGB565 显存区；堆区与向下增长栈区。
+- **主循环**：由 `requestAnimationFrame` 驱动（约 60 FPS），处理定时器、网络、输入与显存提交。
+
+完整细节见 [DESIGN_ARCH.md](./DESIGN_ARCH.md)。
+
+## 规划中的包结构（pnpm workspace）
+
+> 以下为规划布局，代码尚未创建，见 [ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md) 与 [ROADMAP.md](./ROADMAP.md) 阶段 0。
+
+| 包 | 路径 | 职责 |
+|---|---|---|
+| `@gausszhou/mrp-pal` | `packages/pal` | 平台端口接口，**零依赖**，只有接口 |
+| `@gausszhou/mrp-unicorn` | `packages/unicorn` | CPU 后端：Unicorn Wasm 封装与指令执行，**零依赖** |
+| `@gausszhou/mrp-core` | `packages/core` | 内核枢纽：虚拟内存布局、ABI 桥接、跳板分发表、重入保护、模块加载 |
+| `@gausszhou/mrp-runtime` | `packages/runtime` | HLE 服务：图形、定时器、异步网络状态机、字体、音频语义 |
+| `@gausszhou/mrp` | `packages/mrp` | 平台装配与对外门面（MRP 会话、设备档案） |
+| `@gausszhou/mrp-web` | `apps/web` | 浏览器宿主：Vue 3 + Vite + TS + Canvas / Web Audio |
+
+依赖方向严格单向：
+
+```text
+runtime ──▶ core ──┬─▶ unicorn
+                   └─▶ pal
+mrp ──▶ { runtime, core, pal }
+apps/web ──▶ mrp
+
+pal / unicorn ──▶ （零依赖）
+```
+
+硬边界：`pal` / `unicorn` 零依赖；`core` 以下不依赖 DOM 或浏览器 API；只有 `apps/web` 使用浏览器能力；依赖方向由 layering 测试连同 `package.json` 守卫。
+
+## 规划中的常用命令
+
+工程骨架（阶段 0）落地后，根脚本计划为：
+
+```bash
+pnpm install --frozen-lockfile
+pnpm dev          # 浏览器宿主开发服务器（端口避开 j2me 的 1648）
+pnpm typecheck    # 所有 workspace 包
+pnpm test         # Vitest（Node 环境）
+pnpm build        # 各库产物 + Web 静态站点
+pnpm preview      # 预览构建产物
+```
+
+单包操作：`pnpm --filter @gausszhou/mrp-core typecheck`。
+
+## 约定与边界
+
+- **仅 Web**：宿主前端固定为浏览器 API；核心包保持 DOM-free，可在 Node 中测试。
+- **安全**：`.mrp` / `.ext` 视为不可信输入，不 `eval`、不执行宿主原生代码；零页不映射；校验 PC / LR；设置指令预算。
+- **样本**：真实商业 MRP 文件只放在 `.tmp/`（已 gitignore），不提交进仓库；测试使用自造合成样本。
+- **许可证**：项目整体 GPLv2（与 Unicorn Engine 一致）；第三方组件清单将列于 `NOTICE`。
+
+## 许可证
+
+本项目以 GPLv2 发布，详见 [LICENSE](./LICENSE)。运行的 MRP 应用本身是独立作品，不受 GPLv2 传染。

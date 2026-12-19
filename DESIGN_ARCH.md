@@ -8,7 +8,7 @@
 
 ## 1. 项目概述
 
-本项目是一个 Mythroad Runtime Platform（MRP）模拟器，目标是在现代宿主平台（桌面、移动端、Web）上运行早期功能机的 MRP 应用。设计核心不是"仿真硬件"，而是**虚拟内存管理 + 双向 ABI 桥接 + Mythroad 运行时重构**。指令执行层复用现成 CPU 引擎（Unicorn Engine），从而将最繁重的指令集翻译负担卸下。
+本项目是一个 Mythroad Runtime Platform（MRP）模拟器，目标是在现代浏览器（Web 平台）上运行早期功能机的 MRP 应用，**仅支持 Web 宿主，不支持 iOS、Android 等原生移动端平台**（见 [ADR-0001](./adr/0001-web-only-host.md)）。设计核心不是"仿真硬件"，而是**虚拟内存管理 + 双向 ABI 桥接 + Mythroad 运行时重构**。指令执行层复用现成 CPU 引擎（Unicorn Engine 的 Wasm 构建），从而将最繁重的指令集翻译负担卸下；模拟器主体通过 Emscripten 编译为 Wasm 在浏览器中运行。
 
 **关键约束**：Unicorn Engine 为 GPLv2 许可，本项目整体以 GPLv2 发布。
 
@@ -19,7 +19,7 @@
 ```
 +-------------------------------------------------------------------+
 |  4. 宿主前端层 (Frontend / HAL)                                    |
-|     SDL2 / Web Canvas / Android Surface / Audio / 虚拟键盘 / VFS   |
+|     Web Canvas / Web Audio / 键盘与触摸输入 / 虚拟键盘 / VFS     |
 +-------------------------------------------------------------------+
                                  ▲ ▼ (标准 C/JS 接口)
 +-------------------------------------------------------------------+
@@ -34,7 +34,7 @@
                                  ▲ ▼ (uc_emu_start / Hook 回调)
 +-------------------------------------------------------------------+
 |  1. CPU 仿真内核层 (CPU Backend)                                   |
-|     Unicorn Engine (ARMv5TE + Thumb 模式)                         |
+|     Unicorn Engine (Wasm 构建, ARMv5TE + Thumb 模式)               |
 +-------------------------------------------------------------------+
 ```
 
@@ -66,7 +66,7 @@ Unicorn 要求手动映射内存。为 MRP 规划一块隔离且按 4KB 页对�
 
 - 零页不映射，任何空指针访问立即触发 Unicorn 异常，配合寄存器快照可快速定位崩溃。
 - 跳板区与代码区分离，便于用 `UC_HOOK_CODE` 按地址区间精确拦截 Guest → Host 调用。
-- 显存区独立于堆区，宿主渲染线程可直接读取，无需经过堆分配器。
+- 显存区独立于堆区，渲染循环可直接读取，无需经过堆分配器。
 - 哨兵地址 `0x0001FFFF` 位于跳板区末尾，作为 Host → Guest 回调的固定返回点。
 
 ---
@@ -107,9 +107,9 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 | 定时器调度 | 维护 Mythroad 定时器队列，按高精度单调时钟触发到期回调 | 宿主主循环每帧检查，到期则走 Host → Guest 重入路径 |
 | 异步网络状态机 | 实现 `mr_connect` / `mr_recv` 等 Socket 接口 | 独立线程或异步 I/O 维护 Socket 状态机与环形缓冲区，避免阻塞主循环 |
 | 字体 | 渲染 MRP 请求的字符到显存 | 位图字体或预渲染字形缓存 |
-| 音频 | 解析音频播放调用，输出到宿主音频设备 | 环形缓冲 + 宿主音频回调 |
+| 音频 | 解析音频播放调用，输出到 Web Audio API | 环形缓冲 + AudioWorklet 输出 |
 
-**网络解耦原则**：MRP 的 Socket 接口底层通常是非阻塞轮询加事件通知。宿主层用独立线程或异步 I/O 维护状态机，网络数据到达后通过 Host → Guest 重入触发 MRP 回调，绝不阻塞模拟器主循环。
+**网络解耦原则**：MRP 的 Socket 接口底层通常是非阻塞轮询加事件通知。Web 前端层使用 Web Worker 或异步 I/O 维护状态机，网络数据到达后通过 Host → Guest 重入触发 MRP 回调，绝不阻塞模拟器主循环。
 
 ---
 
@@ -118,7 +118,7 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 ### 6.1 VFS 虚拟文件系统
 
 - 解析 `.mrp` 头部：文件大小、入口偏移、应用名、AppID、内部文件列表。
-- 路径统一映射到内存字典或宿主沙盒目录（早期代码常假设文件在特定目录）。
+- 路径统一映射到内存字典或浏览器沙盒存储（OPFS / IndexedDB，早期代码常假设文件在特定目录）。
 - 支持从内存直接流式解压 gzip 压缩的内部资源。
 
 ### 6.2 多模块管理
@@ -131,7 +131,7 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 
 ## 7. 主循环与异步模型适配
 
-早期功能机是单线程协作式事件驱动。宿主维护一个主循环（例如 60 FPS）：
+早期功能机是单线程协作式事件驱动。Web 宿主通过 `requestAnimationFrame` 维护一个主循环（例如 60 FPS）：
 
 1. 每帧检查高精度单调时钟，触发到期的 Mythroad 定时器回调（走 Host → Guest 重入路径）。
 2. 轮询异步网络状态机，有数据到达则触发对应 MRP 回调。
@@ -174,7 +174,7 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - **项目整体许可**：GPLv2（与 Unicorn Engine 的 GPLv2 保持一致，避免许可证冲突）。
 - **源文件头部**：每个源文件包含 GPLv2 声明块与版权信息。
 - **分发义务**：分发二进制时提供完整对应源码（含修改过的 Unicorn 源码，如有）；保留版权与许可声明；修改文件需标注修改事实与日期；不得附加额外限制。
-- **第三方组件清单**：Unicorn Engine（GPLv2）、SDL2（zlib）、dlmalloc（CC0/公有领域）等，需在 `NOTICE` 文件中列明。
+- **第三方组件清单**：Unicorn Engine（GPLv2）、dlmalloc（CC0/公有领域）等，需在 `NOTICE` 文件中列明。
 - **MRP 应用本身**：模拟器运行的用户 MRP 程序是独立作品，不受 GPLv2 传染。
 
 ---
@@ -186,18 +186,70 @@ Frontend/HAL ──► HLE Services ──► MMU & Bridge ──► Unicorn Eng
      │                │                │
      │                │                └── 内存分区表 / 函数表 / 重入栈
      │                └── 定时器 / 网络状态机 / 图形 / 字体 / 音频
-     └── SDL2 / Canvas / Surface / Audio / VFS
+     └── Web Canvas / Web Audio / Web Worker / VFS
 ```
 
-依赖方向严格单向：上层调用下层，下层不反向依赖上层。桥接层是唯一同时接触 Unicorn 与 HLE Services 的模块，是系统的核心枢纽。
+依赖方向严格单向：上层调用下层，下层不反向依赖上层。桥接层是唯一同时接触 Unicorn 与 HLE Services 的模块，是系统的核心枢纽。工程上对应 pnpm workspace 的 `core` 包（见第 10 节）。
+
+---
+
+## 10. 工程结构与 pnpm workspace 管理
+
+仓库采用 **pnpm workspace monorepo** 组织（参考 `game-emulator-j2me-js` 的工程实践；决策记录见 [ADR-0001](./adr/0001-web-only-host.md)、[ADR-0002](./adr/0002-pnpm-workspace-packages.md)），
+所有层拆分为独立的 TypeScript 包，严格单向依赖，并由 layering 测试连同 `package.json` 一起断言。
+
+### 10.1 目录与包结构
+
+```text
+apps/
+  web/                    @gausszhou/mrp-web    浏览器宿主（Vue 3 + Vite + TS + Canvas/Web Audio）
+packages/
+  pal/                    @gausszhou/mrp-pal    平台端口接口（零依赖，仅接口）
+  unicorn/                @gausszhou/mrp-unicorn CPU 后端：Unicorn Wasm 封装与指令执行
+  core/                   @gausszhou/mrp-core 虚拟内存布局、ABI 桥接、模块加载、重入调度
+  runtime/                @gausszhou/mrp-runtime HLE 服务：图形/定时器/网络/字体/音频语义
+  mrp/                    @gausszhou/mrp    平台装配与对外门面（MRP 会话、设备档案）
+scripts/                  构建、验收、基准与检查脚本
+docs/                     架构设计、ADR（架构决策记录）
+test/                     跨包集成测试
+```
+
+依赖方向：
+
+```text
+runtime ──▶ core ──┬─▶ unicorn
+                   └─▶ pal
+mrp ──▶ { runtime, core, pal }
+apps/web ──▶ mrp
+
+pal / unicorn ──▶ （零依赖）
+```
+
+硬边界（与第 10 节模块依赖方向一致）：
+
+- `pal` 只有接口，零依赖；不包含 DOM 或任何浏览器 API。
+- `unicorn` 只封装 CPU 执行与内存读写原语，不理解 MRP 语义、不依赖 `pal`。
+- `core` 是唯一同时接触 Unicorn 与 HLE 的枢纽，负责地址空间规划、跳板分发表、重入保护；
+  不依赖具体宿主。
+- `runtime` 只依赖 `core` 与 `pal`，实现 HLE 服务语义；同样不依赖 DOM。
+- `mrp` 负责装配各层并暴露稳定的会话 API，向下逐级再导出所需类型。
+- 只有 `apps/web` 依赖浏览器 API（Canvas、Web Audio、Web Worker、OPFS/IndexedDB）。
+
+### 10.2 workspace 约定
+
+- 根目录 `package.json`：`private: true`、`type: module`，版本统一写在 `pnpm-workspace.yaml` 的 `catalog:` 中，各包用 `"catalog:"` 引用，避免版本漂移。
+- `pnpm-workspace.yaml`：`packages: [apps/*, packages/*]`。
+- 共享 `tsconfig.base.json` 开启 `strict`、`noUnusedLocals`、`noUnusedParameters`、`verbatimModuleSyntax`、`erasableSyntaxOnly`；每个包有 `tsconfig.json`（typecheck）与 `tsconfig.build.json`（产物构建）。
+- ESM 源码，内部相对导入带 `.ts` 后缀；测试用 Vitest（Node 环境），位于 `packages/*/test/**/*.test.ts` 与 `apps/*/test/**/*.test.ts`。
+- 根脚本统一入口：`pnpm dev`（`apps/web`）、`pnpm build`、`pnpm typecheck`、`pnpm test`、`pnpm preview`；单包操作使用 `pnpm --filter <包名> ...`。
+- 开发服务器端口避开 `game-emulator-j2me-js` 使用的 1648。
+- 依赖守卫测试（`packages/core/test/layering.test.ts` 或独立 `test/layering.test.ts`）检查各包 `package.json` 的依赖与源码导入，防止跨层反向依赖。
 
 ---
 
 ## 11. 后续扩展方向
 
-- **iOS 等禁止 JIT 环境**：Unicorn 可降级为解释器后端，架构无需改动。
-- **Web 端**：Unicorn 有 Wasm 绑定，前端层替换为 Web Canvas 即可。
-- **插件机制**：若需允许闭源插件，需谨慎设计进程隔离或明确接口边界（GPLv2 下的灰色地带，建议咨询法律意见）。
+- **插件机制**：若需允许闭源插件，需谨慎设计隔离边界（GPLv2 下的灰色地带，建议咨询法律意见）。
 
 ---
 

@@ -1,0 +1,76 @@
+# AGENTS.md
+
+本文件写给在此仓库工作的编码代理。动手前先读 [README.md](./README.md)、[DESIGN_ARCH.md](./DESIGN_ARCH.md)、[ROADMAP.md](./ROADMAP.md) 与 [docs/adr/README.md](./docs/adr/README.md)。
+
+## 项目概览
+
+用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
+
+**当前状态：设计阶段**，仓库中只有文档，尚无源码与工程脚手架。新增代码前先完成 [ROADMAP.md](./ROADMAP.md) 阶段 0（workspace 骨架）。
+
+## 必读文档与决策
+
+- 架构基线：`DESIGN_ARCH.md`
+- 路线图与验收：`ROADMAP.md`（阶段 0–9，所有条目当前均为待办）
+- 已接受决策：
+  - [ADR-0001](docs/adr/0001-web-only-host.md)：仅支持 Web 浏览器，不支持 iOS / Android / SDL2 桌面
+  - [ADR-0002](docs/adr/0002-pnpm-workspace-packages.md)：pnpm workspace 六包分包与依赖方向
+- 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
+
+## 硬边界
+
+- **仅 Web**：只有 `apps/web` 可以使用浏览器 API（DOM、Canvas、Web Audio、Web Worker、OPFS / IndexedDB）。核心包（`pal` / `unicorn` / `core` / `runtime` / `mrp`）保持 DOM-free，可在 Node 中实例化与测试。
+- **分包与依赖方向**（由 layering 测试连同 `package.json` 断言）：
+
+```text
+runtime ──▶ core ──┬─▶ unicorn
+                   └─▶ pal
+mrp ──▶ { runtime, core, pal }
+apps/web ──▶ mrp
+
+pal / unicorn ──▶ （零依赖）
+```
+
+- `pal` 只有平台端口接口，零依赖；`unicorn` 只封装 Unicorn Wasm 执行与内存原语，不理解 MRP 语义。
+- `core` 是唯一同时接触 Unicorn 与 HLE 的枢纽，不依赖具体宿主。
+- `runtime` 只依赖 `core` 与 `pal`。
+- `mrp` 负责装配并向下逐级再导出所需类型。
+- 不允许跨层反向依赖；新增依赖前先确认符合上述方向，必要时先写 ADR。
+
+- **安全边界**：`.mrp` / `.ext` 视为不可信输入，不 `eval` / `new Function`，不执行宿主原生代码；零页不映射；校验返回 PC / LR 落在合法代码段；Guest 执行与 Host → Guest 重入设指令预算，防止死循环卡住页面。
+- **重入纪律**：同一时刻只允许一层 Host → Guest 重入，其余事件排队；不要在绘制或回调执行中途嵌套触发 Guest。
+
+## 工程约定（阶段 0 落地后适用）
+
+- 根 `package.json`：`private: true`、`type: module`；版本统一写在 `pnpm-workspace.yaml` 的 `catalog:`，包内用 `"catalog:"` 引用，不要写死版本；非必要不改 `pnpm-lock.yaml`。
+- ESM + TypeScript：内部相对导入必须带 `.ts` 后缀；类型导入用 `import type`（`verbatimModuleSyntax`）；不要留下未使用 import / 变量 / 参数（`noUnusedLocals` / `noUnusedParameters` 会失败）。
+- `tsconfig.base.json` 开启 `strict`、`erasableSyntaxOnly`；每个包区分 `tsconfig.json`（typecheck）与 `tsconfig.build.json`（构建）。
+- 源码与文档注释以中文为主；导出 API 清晰，尽量少用 `any`。
+- 测试用 Vitest（Node 环境），位于 `packages/*/test/**/*.test.ts` 与 `apps/*/test/**/*.test.ts`；修复缺陷补回归测试。
+- 测试使用自造 ARM 程序 / 合成 `.mrp` 样本与 golden；真实商业 MRP 只放在 `.tmp/`（已 gitignore），不得提交，也不要让测试依赖本地真实样本。
+- 开发服务器端口避开 `game-emulator-j2me-js` 使用的 1648。
+
+## 常用命令（骨架落地后）
+
+```bash
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm test
+pnpm build
+pnpm dev          # apps/web
+pnpm preview
+```
+
+单包/单测：
+
+```bash
+pnpm --filter @gausszhou/mrp-core typecheck
+pnpm vitest run packages/core/test/xxx.test.ts
+```
+
+## 文档与提交
+
+- 行为 / 兼容性变化同步更新 `README.md`、`DESIGN_ARCH.md`、`ROADMAP.md` 与对应包 README；路线图条目只有在验收通过后才能勾选。
+- 提交信息沿用中文 Conventional Commits 风格，例如 `feat(core): ...`、`fix(runtime): ...`、`docs: ...`。
+- 不要提交 `.tmp/`、`dist/`、`node_modules/` 或本地生成的样本与产物。
+- 许可证为 GPLv2：源文件需包含 GPLv2 声明块与版权信息；新增第三方组件需同步维护 `NOTICE`。
