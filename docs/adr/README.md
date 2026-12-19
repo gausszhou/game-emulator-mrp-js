@@ -10,6 +10,7 @@
 | [ADR-0004](./0004-mrp-package-and-ext-abi.md) | MRP 包解析、合成 `.ext` 模块加载约定与 VFS 存储解耦 | 接受 |
 | [ADR-0005](./0005-unicorn-wasm-fault-and-budget.md) | Unicorn Wasm 访存异常缺陷规避：基本块粒度指令预算、无全局代码钩子、映射清零 | 接受 |
 | [ADR-0006](./0006-session-loop-and-input-events.md) | 会话主循环：六步帧顺序、输入事件映射、FrameScheduler 端口与故障报告 | 接受 |
+| [ADR-0007](./0007-web-host-canvas-worker.md) | Web 宿主：Worker 会话协议与帧像素转移、Canvas 呈现、输入映射、样本库与 Pages 部署 | 接受 |
 
 ## 写作约定
 

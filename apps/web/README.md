@@ -1,0 +1,57 @@
+# @gausszhou/mrp-web
+
+MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允许使用浏览器 API
+（DOM、Canvas、Web Worker、Input、Web Audio、OPFS / IndexedDB）的包。模拟器核心
+通过 `@gausszhou/mrp` 在 Web Worker 中运行。
+
+## 功能
+
+- **Canvas 上屏**：`display.ts` 将 RGB565 帧转 RGBA 并按「适应视口 × zoom ×
+  devicePixelRatio」缩放呈现；`CanvasPresenter` 复用离屏画布，支持像素化 / 平滑滤镜、
+  窗口缩放重算与 PNG 截图。
+- **输入**：`input.ts` 键盘映射（默认方向键 / WASD 两套）、Pointer Events 坐标换算、
+  `InputQueue`、虚拟按键（软键 / 方向 / OK / 返回 / `*`）；`shortcuts.ts` 宿主控制
+  快捷键（Ctrl/Meta+Enter 启动或暂停、Ctrl+Backspace 重置、Ctrl+Shift+S 截图、
+  Ctrl+= / Ctrl+- 缩放）。
+- **样本库**：`storage.ts` 按 OPFS → IndexedDB → 内存自动降级；支持文件选择与拖放
+  导入 `.mrp`、保存 / 加载 / 删除。
+- **模拟器 Worker**：`emulator/protocol.ts` 消息协议、`sessionHost.ts` 纯逻辑
+  Worker 协议处理、`session.worker.ts` Worker 入口、`emulator/client.ts` 的
+  `WorkerEmulatorClient` / `LocalEmulatorClient`；帧像素以 RGBA `ArrayBuffer` 转移，
+  rAF tick 带背压。
+- **界面**：运行控制（加载示例、选择文件、启动、暂停、继续、停止、重置、截图、设置）、
+  状态与故障横幅、可复制的诊断报告（寄存器 / 疑似调用栈 / 最近 API 调用 / 堆泄漏 /
+  Socket）、响应式布局与安全区适配。
+- **内置演示**：`public/samples/hello.mrp`（由 `pnpm demo:mrp` 生成）绘制蓝底、
+  红 / 绿块与白框；按任意键（`KEY_DOWN`）绘制黄色块，Esc / 虚拟「返回」退出。
+
+## 开发与构建
+
+```bash
+pnpm dev                 # Vite 开发服务器，端口 7859
+pnpm build               # 构建到 apps/web/dist
+pnpm preview             # 预览构建产物（7859）
+pnpm build:pages         # GitHub Pages 模式（base=/game-emulator-mrp-js/）
+pnpm demo:mrp            # 重新生成 public/samples/hello.mrp
+```
+
+## 浏览器验收（Chrome DevTools Protocol 手动脚本）
+
+构建后用静态服务器托管 `apps/web/dist`，无头 Chrome 打开页面应自动加载
+`hello.mrp` 并运行：
+
+1. 状态显示「运行中」，`canvas` 抽样像素 `(25,25)` 为红色、`(135,25)` 为绿色、
+   `(50,150)` 为蓝色；
+2. 发送 Enter `keydown` 后 `(25,145)` 变为黄色（`KEY_DOWN` 事件回调绘制）；
+3. 点击虚拟「返回」键后状态变为「已停止」，提示「应用已退出（退出码 0）」；
+4. 点击「复制报告」生成并可复制诊断文本；通过文件选择导入 `test/fixtures/synthetic.mrp`
+   后样本库列表新增该样本并变为「已就绪」；
+5. Pages 模式下通过 `/game-emulator-mrp-js/` 子路径访问同样可加载 Worker 与样本。
+
+Node 端对应测试：`apps/web/test/display.test.ts`、`input.test.ts`、`storage.test.ts`、
+`emulator.test.ts`、`diagnosticsReport.test.ts`、`loop.test.ts`、`shortcuts.test.ts`，
+以及根目录 `test/demoSample.test.ts`。
+
+## 许可证
+
+GPLv2。

@@ -178,6 +178,27 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   统一转为 `SessionFault`（kind / codeName / pc / mode / 寄存器快照），会话进入
   `faulted`；`diagnostics()` 提供最近 API 调用、堆泄漏、定时器 / Socket、寄存器快照与模块信息。
 
+**阶段 6 落地实现（宿主层）**（见 `apps/web/README.md` 与 [ADR-0007](./adr/0007-web-host-canvas-worker.md)）：
+
+- **Worker 会话**：主线程 `WorkerEmulatorClient` 通过 `protocol.ts` 与 Worker 内
+  `SessionWorkerHost`（`session.worker.ts`）通信，命令包含 load / start / pause /
+  resume / stop / input / step / diagnostics / dispose；帧像素（RGBA `ArrayBuffer`）
+  仅在初始快照或脏帧时通过 transfer list 转移；rAF tick 带 `tickInFlight` 背压；
+  无 Worker 时回退 `LocalEmulatorClient`；
+- **Canvas 呈现**：`computeCanvasLayout`（适应视口 × zoom × devicePixelRatio）与
+  `CanvasPresenter`（离屏源画布 `putImageData` + `drawImage` 缩放，像素化 / 平滑可切换、
+  截图 `captureDataUrl`）；
+- **输入**：`InputQueue` 实现 `pal InputSource`；键盘映射（默认 / WASD 两套）、Pointer
+  Events 坐标换算、虚拟按键面板；宿主控制快捷键（Ctrl+Enter 启停、Ctrl+Backspace
+  重置、Ctrl+Shift+S 截图、Ctrl+=/- 缩放）；
+- **样本库**：`SampleStore` 的 OPFS / IndexedDB / 内存后端与自动降级；文件选择 / 拖放
+  导入 `.mrp`；内置合成演示 `apps/web/public/samples/hello.mrp`（`pnpm demo:mrp` 生成）；
+- **诊断**：`diagnostics()` 增加 `guestCallStack`（从 SP 向上扫描栈上指向代码段的返回
+  地址，启发式）；`formatDiagnosticsReport` 输出状态、故障、寄存器、疑似调用栈、
+  最近 API 调用、堆泄漏与 Socket，可一键复制；
+- **部署**：`pnpm build:pages` 以 `/game-emulator-mrp-js/` 为 base 构建，
+  `.github/workflows/deploy.yml` 在 main 上自动构建并部署到 GitHub Pages。
+
 ---
 
 ## 8. 工程落地与防踩坑

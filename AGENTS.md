@@ -6,12 +6,12 @@
 
 用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
 
-**当前状态：阶段 0–5 已完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`，以及 `MrpSession` 主循环 / 帧步进 / 暂停恢复 / 输入事件 / 诊断已落地；后续按 [ROADMAP.md](./ROADMAP.md) 阶段 6–9 推进。
+**当前状态：阶段 0–6 已完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环，以及 Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）已落地；后续按 [ROADMAP.md](./ROADMAP.md) 阶段 7–9 推进。
 
 ## 必读文档与决策
 
 - 架构基线：`DESIGN_ARCH.md`
-- 路线图与验收：`ROADMAP.md`（阶段 0–5 已完成，阶段 6–9 待办）
+- 路线图与验收：`ROADMAP.md`（阶段 0–6 已完成，阶段 7–9 待办）
 - 已接受决策：
   - [ADR-0001](docs/adr/0001-web-only-host.md)：仅支持 Web 浏览器，不支持 iOS / Android / SDL2 桌面
   - [ADR-0002](docs/adr/0002-pnpm-workspace-packages.md)：pnpm workspace 六包分包与依赖方向
@@ -19,6 +19,7 @@
   - [ADR-0004](docs/adr/0004-mrp-package-and-ext-abi.md)：MRP 包解析、合成 `.ext` 模块加载约定与 VFS 存储解耦
   - [ADR-0005](docs/adr/0005-unicorn-wasm-fault-and-budget.md)：基本块粒度指令预算、无全局代码钩子与映射清零（规避 Unicorn Wasm 访存异常缺陷）
   - [ADR-0006](docs/adr/0006-session-loop-and-input-events.md)：会话主循环六步帧顺序、输入事件映射、FrameScheduler 端口与故障报告
+  - [ADR-0007](docs/adr/0007-web-host-canvas-worker.md)：Web 宿主：Worker 会话协议与帧像素转移、Canvas 呈现、输入映射、样本库与 Pages 部署
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界
@@ -61,9 +62,11 @@ pnpm install --frozen-lockfile
 pnpm vendor:check
 pnpm synthetic:mrp
 pnpm inspect:mrp test/fixtures/synthetic.mrp
+pnpm demo:mrp
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm build:pages
 pnpm dev          # apps/web
 pnpm preview
 ```
