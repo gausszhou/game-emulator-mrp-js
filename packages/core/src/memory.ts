@@ -125,6 +125,9 @@ export const MRP_MEMORY_REGIONS: readonly MemoryRegionSpec[] = [
 export function mapMrpMemory(cpu: UnicornCpu): void {
   for (const region of MRP_MEMORY_REGIONS) {
     cpu.mapMemory(region.start, region.size, region.permissions);
+    // Unicorn 的 mem_map 在同一进程内复用内存时可能保留旧字节（跨实例隔离
+    // 不可依赖底层清零）；显式清零，避免上一个会话 / 实例的数据泄漏给新 Guest。
+    cpu.writeMemory(region.start, new Uint8Array(region.size));
   }
 
   const trampoline = new Uint8Array(TRAMPOLINE_SIZE);

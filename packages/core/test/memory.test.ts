@@ -164,4 +164,29 @@ describe("MRP 虚拟内存布局", () => {
       expect(() => readUint32(cpu, 0)).toThrow(UnicornError);
     });
   });
+
+  it("重新映射后各分区被显式清零，不残留旧会话数据", async () => {
+    const cpu = await UnicornCpu.create();
+    try {
+      mapMrpMemory(cpu);
+      cpu.writeMemory(HEAP_START, new Uint8Array([1, 2, 3, 4]));
+      cpu.writeMemory(FRAMEBUFFER_START, new Uint8Array([9, 9, 9, 9]));
+      cpu.writeMemory(STACK_START, new Uint8Array([7, 7, 7, 7]));
+      for (const region of MRP_MEMORY_REGIONS) {
+        cpu.unmapMemory(region.start, region.size);
+      }
+      mapMrpMemory(cpu);
+      expect(Array.from(cpu.readMemory(HEAP_START, 4))).toEqual([0, 0, 0, 0]);
+      expect(Array.from(cpu.readMemory(FRAMEBUFFER_START, 4))).toEqual([0, 0, 0, 0]);
+      expect(Array.from(cpu.readMemory(STACK_START, 4))).toEqual([0, 0, 0, 0]);
+      // 跳板区重新写入兜底指令与哨兵
+      expect(readUint32(cpu, stubAddress(0))).toBe(FALLBACK_ARM_LOOP);
+      expect(Array.from(cpu.readMemory(SENTINEL_STOP_ADDRESS, 2))).toEqual([
+        FALLBACK_THUMB_LOOP & 0xff,
+        (FALLBACK_THUMB_LOOP >> 8) & 0xff,
+      ]);
+    } finally {
+      cpu.close();
+    }
+  });
 });
