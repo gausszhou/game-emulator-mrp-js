@@ -50,7 +50,8 @@ Unicorn 上的 ARM 代码，因此 `MrpSession.create` 只能以
    时选择 Lua 路径，否则保持合成 ARM 路径。两条路径共享指令预算、诊断、
    退出、定时器与帧提交语义；`pnpm e2e:real` 在接入后以退出码 0 为验收目标；
 7. **许可与归属**：Lua 5.0.2 与 mrptool 均为 MIT，仅作语义 / 格式参考并在
-   [NOTICE](../../NOTICE) 署名；不引入 AGPL 项目（如 flymrp）的代码。
+   [NOTICE](../../NOTICE) 署名；不引入 AGPL 项目（如 flymrp）的代码。固件 API
+   行为核对另只读参考了 vmrp（GPLv3）源码，未复制其代码。
 
 ## 后果
 
