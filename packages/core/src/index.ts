@@ -47,4 +47,5 @@ export * from "./crc32.ts";
 export * from "./diagnostics.ts";
 export * from "./gzip.ts";
 export * from "./memory.ts";
+export * from "./mrpPackage.ts";
 export * from "./vfs.ts";
