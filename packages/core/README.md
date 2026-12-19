@@ -74,7 +74,60 @@ bridge.close();
 ### 当前限制（阶段 2）
 
 - AAPCS 参数目前只支持 32 位标量；64 位参数 / 结构体按值传参、变参不在本阶段范围；
-- VFS / 堆 / 图形与定时器属于后续阶段，本包只提供内存分区与 ABI 桥接基础。
+- 堆 / 图形与定时器属于后续阶段。
+
+## MRP 包解析、VFS 与模块加载（阶段 3）
+
+格式与决策见 [ADR-0004](../../docs/adr/0004-mrp-package-and-ext-abi.md)。
+
+### `.mrp` 包（`mrpPackage.ts`）
+
+- `parseMrp(bytes)` / `MrpPackage.parse(bytes)`：解析 240 字节头、索引表与数据区块；
+  头部含格式版本、声明大小、条目表偏移、应用名 / 显示名、AppID、版本、标志、
+  CRC32、厂商、描述、屏幕尺寸与平台；条目表与数据区块交叉校验；
+- `pkg.entries` / `pkg.blocks` / `pkg.getEntry(name)` / `pkg.requireEntry(name)`；
+- `readEntry(name)`：读取并自动 gzip 解压；`streamEntry(name, { chunkSize? })`：
+  按块流式解压（`DecompressionStream("gzip")`，默认 16 KiB 分块）；
+  `readEntryRaw(name)`：读取原始（未解压）字节；
+- `inspectMrp(bytes)` / `formatMrpDiagnostics(diag)`：只解析不执行的结构诊断；
+- `extractMrpToVfs(pkg, vfs, { decompress? })`：把条目解包到 VFS；
+- 格式错误统一抛出 `MrpFormatError`（带 `code`），畸形输入不会越界。
+
+### VFS（`vfs.ts`）
+
+- `normalizeVfsPath(input)`：`\` → `/`、折叠空段与 `.`、`..` 不得越出根目录，
+  拒绝空路径 / NUL / 超过 1024 字符；
+- `VirtualFileSystem`：内存字典 + 可选 `SandboxStorage` 宿主适配器
+  （构造时预加载、写 / 删写穿、`flush()` 全量刷写）；
+  提供 `readFile` / `requireFile` / `writeFile` / `deleteFile` / `exists` / `size` / `listFiles`；
+  所有读写都做防御性拷贝；路径错误抛出 `VfsError`（`code`: `INVALID_PATH` / `PATH_TOO_LONG` /
+  `PATH_ESCAPE` / `IS_ROOT_DIRECTORY` / `NOT_FOUND`）。
+
+### 代码区与模块加载（`codeAllocator.ts` / `moduleLoader.ts`）
+
+- `CodeRegionAllocator`：在代码区（RWX）按 4KB 页首次适配分配 / 回收，用于主程序、
+  `.ext` 模块与导出表；
+- `MrpModuleLoader`：
+  - `loadMain(entryName?, { entryOffset? })`：加载主程序到独立页，写 `SP = STACK_TOP`、
+    `LR = SENTINEL_ADDRESS`、`R0 = 扩展目录地址`、`PC = 入口`；条目带 `MRPGCMAP`
+    魔数时入口自动 +8；
+  - `startMain({ until?, instructionBudget? })`：从入口运行到哨兵（默认 `0x0001_FFFE`），
+    每次启动恢复 `R0 / SP / LR` 入口现场；
+  - `loadExtension(name, { exports? })`：校验 `MRPGCMAP`、分配独立代码页与导出表页、
+    默认按 `bridge.listApis()` 顺序写入宿主 API 桩地址、登记到代码区起始处的扩展目录
+    （每槽 8 字节：`[entryAddress, exportTableAddress]`，最多 512 个）；
+  - `invokeExtension(name, args?, options?)`：以 `R0 = 导出表地址` 调用模块，遵循同一
+    重入排队规则；
+  - `unloadExtension(name)` / `unloadMain()`：清空目录槽位、零填充代码与导出表页、
+    回收分配并刷新 TB，防止残留入口 / 回调指针；
+  - Guest 执行 / 重入期间拒绝加载与卸载（`MrpLoadError`，`code: BRIDGE_BUSY`）。
+
+### 脚本与工具
+
+```bash
+pnpm synthetic:mrp              # 生成 test/fixtures/synthetic.mrp
+pnpm build && pnpm inspect:mrp test/fixtures/synthetic.mrp [--json]
+```
 
 ## 脚本
 

@@ -4,11 +4,12 @@
 
 设计核心不是"仿真硬件"，而是**虚拟内存管理 + 双向 ABI 桥接 + Mythroad 运行时重构**：指令执行复用 Unicorn Engine 的 Wasm 构建，模拟器主体通过 Emscripten 编译为 Wasm 在浏览器中运行。
 
-> **当前状态：阶段 0–2 已完成。** workspace 六包骨架、CI、Unicorn 2.1.4 ARM
+> **当前状态：阶段 0–3 已完成。** workspace 六包骨架、CI、Unicorn 2.1.4 ARM
 > 单架构 Wasm（随仓库分发，见 [ADR-0003](./docs/adr/0003-vendored-unicorn-wasm.md)）、
-> CPU 后端封装，以及 `@gausszhou/mrp-core` 的 MRP 虚拟内存布局、双向 ABI 桥接、
-> 重入事件队列与寄存器快照诊断已落地；Node 单测与浏览器页面自检全部通过。
-> 后续阶段按 [ROADMAP.md](./ROADMAP.md) 推进（阶段 3–9 待办）。
+> CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列，以及 `.mrp` 包解析、
+> gzip 流式资源读取、VFS、`.ext` 模块加载与合成样本诊断工具已落地（格式与模块约定见
+> [ADR-0004](./docs/adr/0004-mrp-package-and-ext-abi.md)）；Node 单测与浏览器页面自检全部通过。
+> 后续阶段按 [ROADMAP.md](./ROADMAP.md) 推进（阶段 4–9 待办）。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
 > - 工程采用 pnpm workspace 分包管理（[ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md)）
@@ -91,6 +92,8 @@ pnpm test         # Vitest（Node 环境）
 pnpm build        # 各库产物 + Web 静态站点
 pnpm preview      # 预览构建产物
 pnpm vendor:check # 校验 vendored Unicorn Wasm 产物的 SHA-256（不联网）
+pnpm synthetic:mrp  # 生成合成样本 test/fixtures/synthetic.mrp
+pnpm inspect:mrp test/fixtures/synthetic.mrp [--json]  # 包结构诊断（需先 build）
 ```
 
 单包操作：`pnpm --filter @gausszhou/mrp-core typecheck`。

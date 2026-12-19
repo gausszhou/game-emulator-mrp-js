@@ -121,12 +121,20 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - 解析 `.mrp` 头部：文件大小、入口偏移、应用名、AppID、内部文件列表。
 - 路径统一映射到内存字典或浏览器沙盒存储（OPFS / IndexedDB，早期代码常假设文件在特定目录）。
 - 支持从内存直接流式解压 gzip 压缩的内部资源。
+- 实现见 [ADR-0004](./adr/0004-mrp-package-and-ext-abi.md)：`core` 的 `mrpPackage.ts` / `vfs.ts` /
+  `gzip.ts` 负责 240 字节头、索引表与数据区块交叉校验、流式 gzip 解压与路径规范化；
+  宿主持久化通过 `pal` 的 `SandboxStorage` 端口注入，核心包保持 DOM-free。
 
 ### 6.2 多模块管理
 
 - 主程序启动后常加载 `.ext`（本质是位置无关或重定位的 ARM 二进制块）。
 - 加载器在代码区为其分配独立内存页，把导出的宿主函数表指针注入其入口参数。
 - 维护模块生命周期与卸载清理，防止扩展模块卸载后残留回调指针。
+- 当前落地的是 **合成 v1 模块约定**（决策见 [ADR-0004](./adr/0004-mrp-package-and-ext-abi.md)）：
+  代码区起始处一页扩展目录（每槽 `[entryAddress, exportTableAddress]`），
+  `.ext` 为 gzip 压缩的 `MRPGCMAP` + ARM 代码，入口 `R0 = 导出表地址`，导出表默认
+  按 `AbiBridge.listApis()` 顺序写入宿主 API 桩地址；卸载时清空目录槽位、零填充代码与导出表页并刷新翻译缓存。
+  真实 `.ext` 的 `CMAP` 符号表与动态重定位细节留待阶段 8 以真实样本追踪验证。
 
 ---
 
