@@ -199,6 +199,28 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - **部署**：`pnpm build:pages` 以 `/game-emulator-mrp-js/` 为 base 构建，
   `.github/workflows/deploy.yml` 在 main 上自动构建并部署到 GitHub Pages。
 
+**阶段 7 落地实现（网络与音频）**（见 [ADR-0008](./adr/0008-async-network-and-web-audio.md)）：
+
+- **网络事件**：`NetworkStateMachine` 新增 `NetworkHost` 回调宿主（驱动 `bind` 后
+  可异步调用 `completeConnect` / `receive` / `fail` / `remoteClose`）、
+  `NETWORK_EVENT_KIND`、`lastError` 与待派发事件队列（DATA 聚合、上限 128）；
+  `NET_ERROR` 增加 `TIMEOUT` / `CONNECTION_FAILED` / `CONNECTION_CLOSED` /
+  `HOST_UNAVAILABLE`；HLE 末尾追加 `mr_getSocketError`（既有跳板地址不变）；
+- **事件派发**：`MrpSession.step()` 步骤 ② 先 `networkPoller()`，再派发网络事件：
+  `R0 = MRP_NETWORK_EVENT (6)`、`R1 = socketId`、`R2 = NETWORK_EVENT_KIND`，帧结果
+  携带 `networkEvents`；Guest 回调中用 `mr_getSocketState` / `mr_getSocketError` /
+  `mr_recv` 查询与读取；
+- **浏览器驱动**：`BrowserNetworkDriver` 在 Worker 内使用 WebSocket 异步 I/O
+  （`ws://` / `wss://`、可注入超时 / 离线判断 / URL 映射），数据先写入接收环形缓冲，
+  下帧回调通知；离线 / 无 WebSocket 报 `HOST_UNAVAILABLE`；
+- **音频输出**：`WebAudioSink` 懒创建 `AudioContext` + `GainNode` +
+  `AudioWorkletNode("mrp-audio")`；主线程把 PCM 转 Float32 并线性重采样后转移声道
+  缓冲；`MrpAudioQueue` 在 worklet 中处理上溢（丢弃整块计数）与欠载（静音补齐计数）
+  并回报统计；宿主音频开关、Guest 音量、失败静默降级；
+- **Worker 协议**：新增 `audio`（`ArrayBuffer` 转移）、`audio-stop`、`audio-volume`
+  响应与 `audio-enabled` 命令；`LocalEmulatorClient` 通过同语义 `AudioSink` 适配器
+  工作；UI 顶栏显示音频 / 离线状态，设置面板提供音频开关与统计。
+
 ---
 
 ## 8. 工程落地与防踩坑

@@ -39,7 +39,7 @@ const runtime = new MrpRuntime({
 | `timers.ts` | `TimerQueue` | 按 `(dueAt, 插入序)` 排序的定时器队列；周期定时器从触发时刻重排，不补发积压；`shift(offsetMs)` 用于暂停 / 恢复平移未触发条目 |
 | `font.ts` | `BitmapFont` / `FontRenderer` | 1bpp 行位图字形、resolver 缓存、多行 / 缩放文字绘制；字形数据由宿主注入 |
 | `audio.ts` | `AudioService` | 有界环形缓冲（默认 64KiB）+ 小端 16 位 PCM 转 `Int16Array` 交给 `AudioSink`；音量 0..100 → 0..1 |
-| `network.ts` | `NetworkStateMachine` | Socket 状态机（CLOSED / CONNECTING / CONNECTED / ERROR）+ 收 / 发环形缓冲；可注入 `NetworkDriver` |
+| `network.ts` | `NetworkStateMachine` | Socket 状态机（CLOSED / CONNECTING / CONNECTED / ERROR）+ 收 / 发环形缓冲 + 网络事件队列；可注入 `NetworkDriver`（通过 `bind(host)` 异步回报连接 / 数据 / 错误 / 断开） |
 | `guestMemory.ts` | 读写助手 | Guest C 字符串（上限 4096 字节）与批量字节读写（上限 16MB） |
 | `runtime.ts` | `MrpRuntime` | 装配以上服务并注册下表的 HLE API |
 
@@ -110,7 +110,12 @@ const runtime = new MrpRuntime({
 
 状态码：`SOCKET_STATE = { CLOSED: 0, CONNECTING: 1, CONNECTED: 2, ERROR: 3 }`；
 错误码：`NET_ERROR = { INVALID_SOCKET: -1, NOT_CONNECTED: -2, BUFFER_FULL: -3,
-ALREADY_CONNECTED: -4, MAX_SOCKETS: -5, INVALID_ARGUMENT: -6, INVALID_STATE: -7 }`。
+ALREADY_CONNECTED: -4, MAX_SOCKETS: -5, INVALID_ARGUMENT: -6, INVALID_STATE: -7,
+TIMEOUT: -8, CONNECTION_FAILED: -9, CONNECTION_CLOSED: -10, HOST_UNAVAILABLE: -11 }`。
+
+事件种类：`NETWORK_EVENT_KIND = { CONNECTED: 1, DATA: 2, DISCONNECTED: 3, ERROR: 4 }`；
+`NetworkEvent = { kind, socketId, errorCode, bytes }`。事件队列默认上限 128，连续同一
+Socket 的 DATA 聚合计数，溢出丢最旧并累计 `droppedEvents`。
 
 | API | 参数 → 返回 | 说明 |
 |---|---|---|
@@ -120,10 +125,13 @@ ALREADY_CONNECTED: -4, MAX_SOCKETS: -5, INVALID_ARGUMENT: -6, INVALID_STATE: -7 
 | `mr_send` | `s: i32, data: pointer, len: u32 → i32` | 已连接才允许；写入发送缓冲并通知驱动，返回接受字节数 |
 | `mr_recv` | `s: i32, dst: pointer, maxLen: u32 → i32` | 已连接才允许；从接收缓冲读取到 `dst`，返回读取字节数（无数据 0） |
 | `mr_closeSocket` | `s: i32 → i32` | 关闭并移除 Socket（通知驱动 `close`）；成功 0，未知 -1 |
+| `mr_getSocketError` | `s: i32 → i32` | 返回最近一次错误码（0 表示无错误）；未知 Socket 返回 -1 |
 
-连接完成 / 收到数据由宿主调用
-`runtime.network.completeConnect(id, ok)` 与 `runtime.network.receive(id, bytes)`；
-阶段 7 将以 Web Worker / 异步 I/O 实现 `NetworkDriver` 并驱动这些方法。
+连接完成 / 收到数据 / 运行期错误 / 远端断开由驱动或其绑定的 `NetworkHost`
+（或直接调用状态机）通过 `completeConnect(id, ok, errorCode?)` / `receive(id, bytes)` /
+`fail(id, errorCode?)` / `remoteClose(id, errorCode?)` 回写状态机；`takeEvents()`
+取走待派发事件，`getLastError(id)` / `mr_getSocketError` 查询错误码。
+浏览器侧由 `BrowserNetworkDriver` 以 WebSocket 异步实现（见 ADR-0008）。
 
 ## 重要行为与限制
 
@@ -146,7 +154,7 @@ ALREADY_CONNECTED: -4, MAX_SOCKETS: -5, INVALID_ARGUMENT: -6, INVALID_STATE: -7 
 - 定时器：`timers.test.ts` 与 `runtime.test.ts`（Guest 注册、宿主 `pollTimers`
   按到期时刻 / 插入顺序重入回调，回调内可再调 HLE API）；
 - 基础 / 字体 / 音频 / 网络：`runtime.test.ts`、`font.test.ts`、`audio.test.ts`、
-  `network.test.ts`、`runtimeApis.test.ts`。
+  `network.test.ts`（含事件 / 错误码 / 超时 / 异步驱动）、`runtimeApis.test.ts`。
 
 ## 脚本
 

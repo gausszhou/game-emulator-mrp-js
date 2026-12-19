@@ -52,7 +52,7 @@ ready ──start()──▶ running ──pause()──▶ paused
 每帧固定顺序（详见 [ADR-0006](../../docs/adr/0006-session-loop-and-input-events.md)）：
 
 1. 到期定时器回调（`runtime.pollTimers(now, { instructionBudget })`）
-2. 网络轮询（宿主 `networkPoller()`）
+2. 网络轮询（宿主 `networkPoller()`）并派发网络事件回调
 3. 输入事件（`enqueueInput` 队列 → `InputSource.poll()`，经 `runtime.dispatchEvent` 调 Guest 回调）
 4. 重入排队事件（每帧至多 `maxEventsPerFrame`，默认 256）
 5. 显存提交（`framebuffer.flush()` + `takeCommittedRegion()` → `frame.dirtyRegion`）
@@ -63,6 +63,12 @@ ready ──start()──▶ running ──pause()──▶ paused
 `MRP_INPUT_EVENT`：`KEY_DOWN=1`、`KEY_UP=2`、`POINTER_DOWN=3`、`POINTER_UP=4`、
 `POINTER_MOVE=5`。键盘事件 `R1 = code`、`R2 = 0`；指针事件 `R1 = x`、`R2 = y`。
 `encodeInputEvent(event)` 可直接得到 `{ eventCode, p1, p2 }`。
+
+网络事件回调使用 `MRP_NETWORK_EVENT = 6`：`R0 = 6`、`R1 = socketId`、
+`R2 = NETWORK_EVENT_KIND`（1=CONNECTED、2=DATA、3=DISCONNECTED、4=ERROR）。
+回调内可调用 `mr_getSocketState` / `mr_getSocketError` / `mr_recv` 查询状态并读取
+数据；`MrpFrameResult.networkEvents` 列出本帧派发的事件。无网络事件的帧不会等待
+I/O（事件队列空时立即继续）。
 
 ## 故障与诊断
 
