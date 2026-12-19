@@ -8,6 +8,5 @@ export default defineConfig({
       "test/**/*.test.ts",
     ],
     environment: "node",
-    passWithNoTests: true,
   },
 });
