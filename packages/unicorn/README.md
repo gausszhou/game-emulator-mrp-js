@@ -13,8 +13,8 @@ Wasm 构建，只提供指令执行、寄存器 / 内存原语、代码钩子与
   （1 = Thumb，0 = ARM）；PC 始终是偶数指令地址，模式由 CPSR.T 表示。
 - **指令预算**：`instructionBudget` 按指令数中断，返回可恢复现场，
   用 `resumeAddress()` 继续；预算耗尽时 `reason === "budget"`。
-- **代码钩子**：`hookCode` 在指令执行前触发，支持闭区间范围；回调内可
-  `emuStop()`，回调异常不会穿越 Wasm 边界。
+- **代码 / 基本块钩子**：`hookCode` 在指令执行前触发、`hookBlock` 在翻译块入口触发，
+  支持闭区间范围；回调内可 `emuStop()`，回调异常不会穿越 Wasm 边界。
 - **结构化错误**：`UnicornError` 携带 `code` / `codeName`（如
   `UC_ERR_READ_UNMAPPED`）。
 

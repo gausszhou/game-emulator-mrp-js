@@ -335,20 +335,39 @@ export class UnicornCpu {
    * 在 `emuStart` 返回时重新抛出该异常，避免异常穿越 Wasm 边界。
    */
   hookCode(callback: CodeHookCallback, options: CodeHookOptions = {}): CodeHookHandle {
+    return this.#addExecutionHook("hookCode", this.#module.HOOK_CODE, callback, options);
+  }
+
+  /**
+   * 注册基本块钩子（在每个翻译块入口触发，命中区间两端均包含）。
+   *
+   * 回调签名与 `hookCode` 相同，收到块起始地址与块大小；异常与停止语义
+   * 与 `hookCode` 一致。可用于全局 PC 守卫（如 core 层的非法 PC 检查）。
+   */
+  hookBlock(callback: CodeHookCallback, options: CodeHookOptions = {}): CodeHookHandle {
+    return this.#addExecutionHook("hookBlock", this.#module.HOOK_BLOCK, callback, options);
+  }
+
+  #addExecutionHook(
+    label: string,
+    hookType: number,
+    callback: CodeHookCallback,
+    options: CodeHookOptions,
+  ): CodeHookHandle {
     this.#assertOpen();
     if (typeof callback !== "function") {
-      throw new TypeError("hookCode 需要回调函数");
+      throw new TypeError(`${label} 需要回调函数`);
     }
     const hasBegin = options.begin !== undefined;
     const hasEnd = options.end !== undefined;
     if (hasBegin !== hasEnd) {
-      throw new TypeError("hookCode 的 begin 与 end 必须同时提供或同时省略");
+      throw new TypeError(`${label} 的 begin 与 end 必须同时提供或同时省略`);
     }
     if (hasBegin && hasEnd) {
-      this.#assertRange("hookCode", options.begin!, 1, true);
-      this.#assertRange("hookCode", options.end!, 1, true);
+      this.#assertRange(label, options.begin!, 1, true);
+      this.#assertRange(label, options.end!, 1, true);
       if (options.begin! > options.end!) {
-        throw new RangeError("hookCode 的 begin 不得大于 end");
+        throw new RangeError(`${label} 的 begin 不得大于 end`);
       }
     }
 
@@ -377,13 +396,13 @@ export class UnicornCpu {
     try {
       hook = hasBegin
         ? this.#native.hook_add(
-            this.#module.HOOK_CODE,
+            hookType,
             listener,
             undefined,
             options.begin,
             options.end,
           )
-        : this.#native.hook_add(this.#module.HOOK_CODE, listener);
+        : this.#native.hook_add(hookType, listener);
     } catch (error) {
       throw wrapNativeError("uc_hook_add", error);
     }

@@ -317,6 +317,43 @@ describe("Thumb 执行与 ARM / Thumb 互调", () => {
 });
 
 describe("代码钩子", () => {
+  it("hookBlock 在基本块入口触发，可停止并移除", async () => {
+    const cpu = await newCpu();
+    cpu.mapMemory(CODE_BASE, 0x1000);
+    // mov r0,#0 ; b +4（跳过两条 add）; add r0,#0x55 ; add r0,#0x55 ; add r0,#1 ; bx lr
+    cpu.writeMemory(
+      CODE_BASE,
+      armBytes([
+        ...armMovImm(0),
+        0xea00_0001, // b 0x10010
+        0xe280_0055, // add r0, r0, #0x55（被跳过）
+        0xe280_0055,
+        ARM_ADD_1,
+        ARM_BX_LR,
+      ]),
+    );
+    cpu.writeRegister("lr", CODE_BASE + 0x40);
+
+    const blocks: Array<[number, number]> = [];
+    const hook = cpu.hookBlock((address, size) => {
+      blocks.push([address, size]);
+    });
+    expect(hook.active).toBe(true);
+    const result = cpu.emuStart(CODE_BASE, { until: CODE_BASE + 0x40 });
+    expect(result.reason).toBe("until");
+    expect(cpu.readRegister("r0")).toBe(1);
+    expect(blocks.some(([address]) => address === CODE_BASE)).toBe(true);
+    expect(blocks.some(([address]) => address === CODE_BASE + 0x10)).toBe(true);
+    expect(blocks.every(([, size]) => size > 0)).toBe(true);
+    hook.remove();
+    expect(hook.active).toBe(false);
+    blocks.length = 0;
+
+    // 移除后不再触发；再次执行前重新运行不应产生新的块回调
+    cpu.emuStart(CODE_BASE, { until: CODE_BASE + 0x40 });
+    expect(blocks).toEqual([]);
+  });
+
   it("按区间在指令执行前触发，并可幂等移除", async () => {
     const cpu = await newCpu();
     cpu.mapMemory(CODE_BASE, 0x1000);

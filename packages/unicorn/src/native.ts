@@ -66,6 +66,7 @@ export interface NativeUnicornModule {
   PROT_EXEC: number;
   PROT_ALL: number;
   HOOK_CODE: number;
+  HOOK_BLOCK: number;
 
   VERSION_MAJOR: number;
   VERSION_MINOR: number;
