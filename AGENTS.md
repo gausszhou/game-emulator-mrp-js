@@ -6,17 +6,18 @@
 
 用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
 
-**当前状态：阶段 0–3 已完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列，以及 `.mrp` 包解析 / 流式 gzip / VFS / `.ext` 模块加载与合成样本工具已落地；后续按 [ROADMAP.md](./ROADMAP.md) 阶段 4–9 推进。
+**当前状态：阶段 0–4 已完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载，以及 `runtime` 的 HLE 服务（堆 / 图形 / 定时器 / 基础 API / 字体 / 音频 / 网络状态机与 `MrpRuntime`）已落地；后续按 [ROADMAP.md](./ROADMAP.md) 阶段 5–9 推进。
 
 ## 必读文档与决策
 
 - 架构基线：`DESIGN_ARCH.md`
-- 路线图与验收：`ROADMAP.md`（阶段 0–3 已完成，阶段 4–9 待办）
+- 路线图与验收：`ROADMAP.md`（阶段 0–4 已完成，阶段 5–9 待办）
 - 已接受决策：
   - [ADR-0001](docs/adr/0001-web-only-host.md)：仅支持 Web 浏览器，不支持 iOS / Android / SDL2 桌面
   - [ADR-0002](docs/adr/0002-pnpm-workspace-packages.md)：pnpm workspace 六包分包与依赖方向
   - [ADR-0003](docs/adr/0003-vendored-unicorn-wasm.md)：固定版本 Unicorn 2.1.4 ARM 单架构 Wasm 产物随仓库分发
   - [ADR-0004](docs/adr/0004-mrp-package-and-ext-abi.md)：MRP 包解析、合成 `.ext` 模块加载约定与 VFS 存储解耦
+  - [ADR-0005](docs/adr/0005-unicorn-wasm-fault-and-budget.md)：基本块粒度指令预算、无全局代码钩子与映射清零（规避 Unicorn Wasm 访存异常缺陷）
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界
@@ -50,7 +51,7 @@ pal / unicorn ──▶ （零依赖）
 - 源码与文档注释以中文为主；导出 API 清晰，尽量少用 `any`。
 - 测试用 Vitest（Node 环境），位于 `packages/*/test/**/*.test.ts` 与 `apps/*/test/**/*.test.ts`；修复缺陷补回归测试。
 - 测试使用自造 ARM 程序 / 合成 `.mrp` 样本与 golden；真实商业 MRP 只放在 `.tmp/`（已 gitignore），不得提交，也不要让测试依赖本地真实样本。
-- 开发服务器端口避开 `game-emulator-j2me-js` 使用的 1648。
+- 开发服务器端口固定为 `7859`（避开 `game-emulator-j2me-js` 使用的 1648）。
 
 ## 常用命令
 

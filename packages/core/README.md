@@ -67,6 +67,9 @@ bridge.close();
   取指保护、非法指令、非法 API 返回地址与宿主实现异常都会转换为该错误；
 - 默认启用基本块守卫钩子（`hookBlock`），PC 落在可执行区间（代码区 / 跳板区）之外时
   抛出 `MRP_ERR_INVALID_PC`；不可执行页的取指由 Unicorn 权限检查兜底；
+- 跳板分发使用**仅覆盖跳板槽位区间**的代码钩子（ADR-0005）；指令预算按基本块粒度
+  保守中断（`AbiBridge` 默认 1,000,000 指令，可在 `runGuest` / `invokeGuest` 覆盖）；
+  `mapMrpMemory` 在映射后显式清零五个分区，避免 Wasm 实例内存复用残留旧 Guest 数据；
 - 直接修改可执行内存（自修改代码、加载 `.ext`）后需调用
   `bridge.cpu.flushTranslationCache()` 使翻译块缓存失效；若在未装钩子时执行过代码，
   `UnicornCpu.hookCode/hookBlock` 也会自动刷新一次。

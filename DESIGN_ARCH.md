@@ -112,6 +112,19 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 
 **网络解耦原则**：MRP 的 Socket 接口底层通常是非阻塞轮询加事件通知。Web 前端层使用 Web Worker 或异步 I/O 维护状态机，网络数据到达后通过 Host → Guest 重入触发 MRP 回调，绝不阻塞模拟器主循环。
 
+**阶段 4 落地实现**（见 `packages/runtime/README.md` 与 [ADR-0005](./adr/0005-unicorn-wasm-fault-and-budget.md)）：
+
+- `HeapAllocator`：堆区 8 字节对齐首次适配 / 合并 / 泄漏检测，块头写入 Guest 内存；
+- `VgaFrameBuffer`：JS 侧 RGB565 镜像 + 脏矩形，绘制后 `flush()` 回写虚拟显存区，
+  提供 `snapshotBytes()` 与 `toRgba()`；
+- `TimerQueue`：按 `(dueAt, 插入序)` 排序，周期定时器从触发时刻重排；宿主每帧
+  `MrpRuntime.pollTimers()` 通过 `AbiBridge.invokeGuest` 重入回调；
+- `BitmapFont` / `FontRenderer`：1bpp 行位图字形（宿主注入或 resolver 缓存），支持缩放与多行；
+- `AudioService`：有界环形缓冲 + 小端 16 位 PCM 转 `Int16Array` 对接 `AudioSink`；
+- `NetworkStateMachine`：Socket 状态机 + 收发环形缓冲，连接完成 / 数据到达由
+  `NetworkDriver` 或宿主调用 `completeConnect()` / `receive()` 推进；
+- `MrpRuntime`：把以上服务注册为合成 HLE API（堆、图形、定时器、基础系统、字体、音频、网络）。
+
 ---
 
 ## 6. 包加载与 .ext 动态扩展机制
