@@ -1,0 +1,262 @@
+/**
+ * MRP 模拟器 —— Worker 侧的会话协议处理（纯逻辑，可在 Node 测试）。
+ *
+ * 本文件是自由软件：你可以依照自由软件基金会发布的 GNU 通用公共许可证
+ *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
+ * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
+ *
+ * `SessionWorkerHost` 不依赖 `self` / `postMessage` 全局对象：通过构造参数注入
+ * `post` 回调，由 `session.worker.ts` 在真实 Worker 中接入，测试中用假 `post`
+ * 直接驱动同一协议。
+ */
+
+import {
+  MrpSession,
+  type MrpFrameResult,
+  type MrpSessionOptions,
+} from "@gausszhou/mrp";
+import type {
+  EmulatorCommand,
+  EmulatorResponse,
+  FrameInfo,
+  LoadedInfo,
+  LoadOptions,
+  PixelsPayload,
+  StateInfo,
+} from "./protocol.ts";
+
+export type WorkerPost = (
+  message: EmulatorResponse,
+  transfer?: readonly ArrayBuffer[],
+) => void;
+
+export interface SessionWorkerHostOptions {
+  readonly post: WorkerPost;
+  /** 测试可注入会话工厂；默认使用 `MrpSession.create`。 */
+  readonly createSession?: (
+    options: MrpSessionOptions,
+  ) => Promise<MrpSession>;
+}
+
+function pixelsOf(session: MrpSession): PixelsPayload {
+  const framebuffer = session.runtime.framebuffer;
+  const rgba = framebuffer.toRgba();
+  // 复制到独立 ArrayBuffer 以便 transfer（不占用/脱离原帧数据）
+  const copy = new Uint8ClampedArray(rgba.length);
+  copy.set(rgba);
+  return {
+    width: framebuffer.width,
+    height: framebuffer.height,
+    rgba: copy.buffer,
+  };
+}
+
+function stateInfoOf(session: MrpSession): StateInfo {
+  return {
+    state: session.state,
+    ...(session.fault !== undefined ? { fault: session.fault } : {}),
+    exited: session.exited,
+    ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
+  };
+}
+
+function frameInfoOf(session: MrpSession, includePixels: boolean): FrameInfo {
+  const pixels = includePixels ? pixelsOf(session) : undefined;
+  return {
+    frame: session.frameCount,
+    now: 0,
+    deltaMs: 0,
+    timersFired: 0,
+    inputsHandled: 0,
+    queuedEvents: 0,
+    audioBytes: 0,
+    budgetExceeded: session.fault?.kind === "budget",
+    state: session.state,
+    ...(session.fault !== undefined ? { fault: session.fault } : {}),
+    ...(pixels !== undefined ? { pixels } : {}),
+  };
+}
+
+export class SessionWorkerHost {
+  readonly #post: WorkerPost;
+  readonly #createSession: (
+    options: MrpSessionOptions,
+  ) => Promise<MrpSession>;
+  #session: MrpSession | undefined;
+  #disposed = false;
+
+  constructor(options: SessionWorkerHostOptions) {
+    this.#post = options.post;
+    this.#createSession = options.createSession ?? MrpSession.create;
+  }
+
+  get hasSession(): boolean {
+    return this.#session !== undefined && !this.#session.disposed;
+  }
+
+  /** 处理一条主线程命令（Worker `onmessage` 中调用；异步完成后返回）。 */
+  async handleMessage(command: EmulatorCommand): Promise<void> {
+    if (this.#disposed) {
+      this.#postError("模拟器 Worker 已释放", "requestId" in command ? command.requestId : undefined);
+      return;
+    }
+    try {
+      switch (command.type) {
+        case "load":
+          await this.#load(command.bytes, command.options, command.requestId);
+          return;
+        case "start":
+          this.#requireSession().start();
+          this.#emitSnapshot();
+          return;
+        case "pause":
+          this.#requireSession().pause();
+          this.#emitState();
+          return;
+        case "resume":
+          this.#requireSession().resume();
+          this.#emitState();
+          return;
+        case "stop": {
+          const session = this.#requireSession();
+          session.stop();
+          this.#emitState();
+          return;
+        }
+        case "input":
+          this.#requireSession().enqueueInput(...command.events);
+          return;
+        case "step": {
+          const session = this.#requireSession();
+          if (session.state !== "running") {
+            this.#emitState();
+            return;
+          }
+          const frame = session.step(command.timestamp);
+          const includePixels = frame.dirtyRegion !== undefined;
+          const pixels = includePixels ? pixelsOf(session) : undefined;
+          this.#emitFrame(frame, pixels);
+          if (session.state !== "running") {
+            this.#emitState();
+          }
+          return;
+        }
+        case "diagnostics": {
+          const session = this.#requireSession();
+          this.#post({
+            type: "diagnostics",
+            requestId: command.requestId,
+            diagnostics: session.diagnostics(),
+          });
+          return;
+        }
+        case "dispose": {
+          this.#session?.dispose();
+          this.#session = undefined;
+          this.#post({ type: "state", state: "stopped" });
+          return;
+        }
+      }
+    } catch (error) {
+      this.#postError(
+        error instanceof Error ? error.message : String(error),
+        "requestId" in command ? command.requestId : undefined,
+      );
+    }
+  }
+
+  /** 立即释放当前会话（Worker 卸载 / 终止前调用）。 */
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    this.#session?.dispose();
+    this.#session = undefined;
+  }
+
+  async #load(
+    bytes: ArrayBuffer,
+    options: LoadOptions | undefined,
+    requestId: number,
+  ): Promise<void> {
+    if (bytes.byteLength === 0) {
+      this.#postError("MRP 样本为空", requestId);
+      return;
+    }
+    this.#session?.dispose();
+    this.#session = undefined;
+    const session = await this.#createSession({
+      packageBytes: new Uint8Array(bytes),
+      ...(options?.frameInstructionBudget !== undefined
+        ? { frameInstructionBudget: options.frameInstructionBudget }
+        : {}),
+      ...(options?.diagnosticsLimit !== undefined
+        ? { diagnosticsLimit: options.diagnosticsLimit }
+        : {}),
+      ...(options?.width !== undefined ? { width: options.width } : {}),
+      ...(options?.height !== undefined ? { height: options.height } : {}),
+    });
+    this.#session = session;
+    const info: LoadedInfo = {
+      width: session.runtime.framebuffer.width,
+      height: session.runtime.framebuffer.height,
+      mainName: session.loader.main?.name ?? null,
+      extensions: session.loader.extensions.map((extension) => extension.name),
+    };
+    this.#post({
+      type: "loaded",
+      requestId,
+      info,
+      ...stateInfoOf(session),
+    });
+  }
+
+  #requireSession(): MrpSession {
+    if (this.#session === undefined || this.#session.disposed) {
+      throw new Error("尚未加载 MRP 样本");
+    }
+    return this.#session;
+  }
+
+  #emitState(): void {
+    const session = this.#requireSession();
+    this.#post({ type: "state", ...stateInfoOf(session) });
+  }
+
+  #emitSnapshot(): void {
+    const session = this.#requireSession();
+    const frame = frameInfoOf(session, true);
+    this.#post({ type: "frame", ...frame }, frame.pixels !== undefined ? [frame.pixels.rgba] : []);
+  }
+
+  #emitFrame(
+    frame: MrpFrameResult,
+    pixels: PixelsPayload | undefined,
+  ): void {
+    const info: FrameInfo = {
+      frame: frame.frame,
+      now: frame.now,
+      deltaMs: frame.deltaMs,
+      timersFired: frame.timers.length,
+      inputsHandled: frame.inputs.length,
+      queuedEvents: frame.queuedEvents.length,
+      audioBytes: frame.audioBytes,
+      budgetExceeded: frame.budgetExceeded,
+      state: this.#requireSession().state,
+      ...(frame.dirtyRegion !== undefined ? { dirtyRegion: frame.dirtyRegion } : {}),
+      ...(frame.fault !== undefined ? { fault: frame.fault } : {}),
+      ...(pixels !== undefined ? { pixels } : {}),
+    };
+    this.#post(
+      { type: "frame", ...info },
+      pixels !== undefined ? [pixels.rgba] : [],
+    );
+  }
+
+  #postError(message: string, requestId: number | undefined): void {
+    this.#post({
+      type: "error",
+      message,
+      ...(requestId !== undefined ? { requestId } : {}),
+    });
+  }
+}
