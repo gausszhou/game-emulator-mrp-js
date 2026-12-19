@@ -61,6 +61,8 @@ export type Lua50Opcode = (typeof LUA50_OPCODES)[number];
 
 export const LUA50_NUM_OPCODES = LUA50_OPCODES.length;
 export const LUA50_MAXARG_SBX = (1 << 17) - 1; // MAXARG_Bx >> 1
+/** Lua 5.0.2 `MAXSTACK`： RK(x) 中 x >= 250 表示常量 K(x-250)。 */
+export const LUA50_MAXSTACK = 250;
 
 export type LuaConstant =
   | { readonly type: "nil" }
@@ -99,9 +101,9 @@ export interface DecodedLuaInstruction {
   readonly C: number;
   readonly Bx: number;
   readonly sBx: number;
-  /** RK(B) 是否指向常量表（位 8）。 */
+  /** RK(B) 是否指向常量表（B >= MAXSTACK 250）。 */
   readonly BIsConstant: boolean;
-  /** RK(C) 是否指向常量表（位 8）。 */
+  /** RK(C) 是否指向常量表（C >= MAXSTACK 250）。 */
   readonly CIsConstant: boolean;
 }
 
@@ -379,7 +381,7 @@ export function decodeLuaInstruction(raw: number): DecodedLuaInstruction {
     C,
     Bx,
     sBx: Bx - LUA50_MAXARG_SBX,
-    BIsConstant: (B & 0x100) !== 0,
-    CIsConstant: (C & 0x100) !== 0,
+    BIsConstant: B >= LUA50_MAXSTACK,
+    CIsConstant: C >= LUA50_MAXSTACK,
   };
 }

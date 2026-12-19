@@ -136,6 +136,13 @@ describe("Lua 5.0 / Mythroad .mr chunk 解析", () => {
       BIsConstant: false,
       CIsConstant: true,
     });
+    const lowK = decodeLuaInstruction(encodeABC("ADD", 1, 250, 255));
+    expect(lowK).toMatchObject({
+      B: 250,
+      C: 255,
+      BIsConstant: true,
+      CIsConstant: true,
+    });
     const jmp = decodeLuaInstruction(encodeAsBx("JMP", 0, -5));
     expect(jmp.name).toBe("JMP");
     expect(jmp.sBx).toBe(-5);
