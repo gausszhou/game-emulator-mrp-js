@@ -173,6 +173,26 @@ describe("主程序加载与启动", () => {
     );
   });
 
+  it("检测到真实 MRP 的 start.mr（Lua 字节码）结构时明确拒绝，不误把 cfunction.ext 当主程序", async () => {
+    await withSetup(
+      [
+        {
+          name: "start.mr",
+          data: new Uint8Array([0x1b, 0x4d, 0x52, 0x50, 0x80, 0x01]),
+          compress: false,
+        },
+        { name: "cfunction.ext", data: buildExtBytes(MAIN_ARM) },
+      ],
+      async ({ loader }) => {
+        await expect(loader.loadMain()).rejects.toMatchObject({
+          code: "UNSUPPORTED_START_MR",
+          message: expect.stringContaining("start.mr"),
+        });
+        expect(loader.main).toBeUndefined();
+      },
+    );
+  });
+
   it("startMain 未加载主程序时报错，加载后运行到哨兵停止并可重新开始", async () => {
     await withSetup(
       [

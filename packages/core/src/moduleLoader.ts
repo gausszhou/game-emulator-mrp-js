@@ -52,6 +52,7 @@ export type MrpLoadErrorCode =
   | "BRIDGE_CLOSED"
   | "MAIN_ALREADY_LOADED"
   | "NO_MAIN_ENTRY"
+  | "UNSUPPORTED_START_MR"
   | "NO_MAIN"
   | "ENTRY_NOT_FOUND"
   | "EMPTY_MODULE"
@@ -441,6 +442,13 @@ export class MrpModuleLoader {
         (entry) => entry.name.toLowerCase() === preferred,
       );
       if (found !== undefined) return found;
+    }
+    if (entries.some((entry) => entry.name.toLowerCase() === "start.mr")) {
+      throw new MrpLoadError(
+        "检测到 Mythroad 字节码主程序 start.mr：当前运行时只支持 ARM 主程序（main.bin / main.ext），" +
+          "尚未实现 MRP Lua 字节码运行时，无法启动真实商业 MRP 应用（详见 COMPATIBILITY.md）",
+        "UNSUPPORTED_START_MR",
+      );
     }
     const candidate = entries.find((entry) => /\.(ext|bin)$/i.test(entry.name));
     if (candidate === undefined) {
