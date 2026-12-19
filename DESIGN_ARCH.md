@@ -221,6 +221,22 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   响应与 `audio-enabled` 命令；`LocalEmulatorClient` 通过同语义 `AudioSink` 适配器
   工作；UI 顶栏显示音频 / 离线状态，设置面板提供音频开关与统计。
 
+**阶段 8 落地实现与发现**（见 [COMPATIBILITY.md](./COMPATIBILITY.md) 与 [ADR-0009](./adr/0009-real-sample-compatibility-and-baseline.md)）：
+
+- **真实样本格式发现**：公开 MRP 样本的 `start.mr` 是 Mythroad Lua 字节码（`\x1bMRP` 头 + Lua
+  符号），`cfunction.ext` 是 `MRPGCMAP` + ARM 原生扩展；主程序不是 ARM 代码。加载器在
+  无 `main.bin`/`main.ext` 但存在 `start.mr` 时返回 `MrpLoadError("UNSUPPORTED_START_MR")`，
+  不再误把 `cfunction.ext` 当主程序；Lua VM / 固件运行层尚未实现；
+- **黑盒追踪**：`ApiTracer` 常驻 `AbiBridge.onApiCall`，有界聚合未知跳板调用、失败调用与
+  API 使用统计，`session.tracer` / `diagnostics().apiTrace` / 诊断报告 / `pnpm trace:mrp`
+  可读输出；未知跳板调用直接作为「缺失 API」证据；
+- **性能基线**：`test/fixtures/bench.mrp`（16ms 定时器每帧 12 次 `fillRect`）+
+  `pnpm profile:mrp`（每帧 step、framebuffer flush、内存、追踪统计；固定 16.67ms 假时钟）；
+  Web 顶栏显示 FPS（无头 Chrome 实测约 60 FPS）；
+- **热点优化**：`VgaFrameBuffer.flush()` 复用整屏回写缓冲并批量复制（小端 `Uint16Array`），
+  2400 次 flush 基准下 flush 均值约 0.071 → 0.042 ms（约 −42%），每帧 step 均值约
+  0.353 → 0.334 ms。
+
 ---
 
 ## 8. 工程落地与防踩坑

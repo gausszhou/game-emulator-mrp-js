@@ -1,0 +1,150 @@
+# MRP 兼容性说明
+
+本文件记录当前模拟器对 **合成样本** 与 **真实 Mythroad MRP 样本** 的兼容性状态、
+黑盒追踪证据与已知限制。真实商业 MRP 样本只放在 gitignore 的 `.tmp/` 中，
+**不会提交进仓库**；下面的哈希与结果来自本地追踪，任何人可按步骤复现。
+
+## 1. 结论速览
+
+| 范围 | 状态 | 说明 |
+|---|---|---|
+| 合成 `.mrp`（`main.bin` ARM 主程序） | ✅ 可运行 | `test/fixtures/synthetic.mrp`、`apps/web/public/samples/hello.mrp`、`test/fixtures/bench.mrp` |
+| Web 宿主 / Worker / Canvas / 输入 / 样本库 / 音频 / 网络 | ✅ 可用 | 阶段 6–7 实现；浏览器无头实测通过 |
+| `.mrp` 包结构解析（MRPG 头、CRC、条目表、gzip） | ✅ 可用 | 真实样本 `helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp` 均可解析并列出条目 |
+| 真实商业 MRP 应用启动（`start.mr`） | ❌ 不可用 | 真实样本主程序 `start.mr` 是 **Mythroad Lua 字节码**，当前运行时只执行 ARM 代码，未实现 Lua VM / 固件运行层 |
+| 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 可被加载器识别为扩展条目；真实 `CMAP` 符号表 / 重定位与固件上下文尚未对接 |
+| 真实 HLE API 覆盖 | ⚠️ 部分 | 已实现 33 个合成 HLE API；未注册跳板调用由追踪器按 `trampoline[index]` 计数（待真实样本可启动后积累清单） |
+| 真实输入键码 / 存档路径 / 资源格式（BMP/MID 等） | ⚠️ 未验证 | 输入为合成 v1 映射；VFS 可读取条目，但真实资源解码与持久化未做兼容验证 |
+
+## 2. 真实样本追踪记录（本地 `.tmp/`，不提交）
+
+样本来源（开源/公开仓库，仅用于本地兼容性研究）：
+
+| 样本 | 来源 | 字节数 | SHA-256 |
+|---|---|---|---|
+| `helloworld.mrp` | [`jsz0402-hash/mrptool` samples](https://github.com/jsz0402-hash/mrptool) | 8354 | `ddb0d7e92411a357dfacb5edf3ffedb11ec36afe6002a6ea9e55371d7bab4fe0` |
+| `asm.mrp` | [`vmrp/vmrp` mrc/asm](https://github.com/vmrp/vmrp) | 3948 | `226f8ea41d3a89a2176feb20ca11d5084fff9e8aa2ddaaa46a64ecb8789ad03f` |
+| `gamedemo_sdk_240.mrp` | [`vmrp/MythroadSDK` samples](https://github.com/vmrp/MythroadSDK) | 34127 | `d9ef2de7c2c39e9a1b74df70af6ea6f839eb48a849604b845e93d9fcb7dc24fb` |
+
+解析结果：
+
+- 三个包均为 `MRPG` 头（格式版本 287 或 459），CRC32 有效，条目表 / 数据区块数量一致；
+- 条目结构示例（`helloworld.mrp`）：`start.mr`（1018 字节 gzip）+ `cfunction.ext`（7002 字节 gzip）；
+- `start.mr` 解压后以 `1b 4d 52 50`（`\x1bMRP`）开头，包含 `@start.mr`、`_mr_c_load`、
+  `dealtimer`、`gc_times` 等 Lua / Mythroad 符号（详见 [ADR-0009](./docs/adr/0009-real-sample-compatibility-and-baseline.md)）；
+- `cfunction.ext` 解压后以 `MRPGCMAP` 开头，随后是 ARM ELF 代码（与 [`vmrp/mrpbuilder`](https://github.com/vmrp/mrpbuilder) 描述的「ELF 去头 + 8 字节 MRPGCMAP」一致）；
+- 在加入 `start.mr` 显式识别之前，加载器会把 `cfunction.ext` 当作主程序执行：在
+  `PC=0x0010101c` 读取未映射地址（`UC_ERR_READ_UNMAPPED`），启动阶段 0 次 HLE API 调用，
+  说明失败根因不是缺少某个 HLE API，而是主程序格式不同；
+- 现在加载器会在「存在 `start.mr` 且无 `main.bin` / `main.ext`」时返回
+  `MrpLoadError`（code `UNSUPPORTED_START_MR`）并给出明确提示，不再把
+  `cfunction.ext` 误当主程序。
+
+> 真实 MRP 还需要 `start.mr` 的 Lua 字节码解释器 / 固件运行层，以及 `cfunction.ext`
+> 的真实 `CMAP` 符号重定位与上下文；这是阶段 8 验收「真实样本进入可交互画面」尚未满足的
+> 根因，已记录在 ROADMAP 与 [ADR-0009](./docs/adr/0009-real-sample-compatibility-and-baseline.md)。
+
+### 本地复现命令
+
+```bash
+mkdir -p .tmp/samples
+curl -L -o .tmp/samples/helloworld.mrp \
+  https://raw.githubusercontent.com/jsz0402-hash/mrptool/main/samples/helloworld.mrp
+pnpm inspect:mrp .tmp/samples/helloworld.mrp
+pnpm build
+pnpm trace:mrp .tmp/samples/helloworld.mrp --frames 5   # 现在返回 UNSUPPORTED_START_MR
+```
+
+## 3. 黑盒 API 追踪器
+
+- `ApiTracer`（`packages/mrp/src/apiTracer.ts`）常驻挂在 `AbiBridge.onApiCall` 上，
+  对每条 `ApiCallRecord` 做有界聚合：
+  - **缺失 / 未实现 API**：`name === null` 的记录按 `(index, address)` 聚合调用次数、
+    首次 / 最近序号（真实 MRP 调用未注册跳板槽位时产生）；
+  - **失败调用**：已知 API 的参数 / 返回地址 / 执行异常按 `(name, error)` 聚合；
+  - **使用统计**：每个 API 的调用次数、失败次数、最近返回值 / 错误、最近序号；
+  - 聚合表上限：未知 API 256 条、失败类别 64 条，溢出计入 `droppedRecords`；
+- 会话接口：`session.tracer`、`session.tracer.format()`、`diagnostics().apiTrace`；
+  诊断报告与 CLI 可直接输出可读中文报告；
+- CLI：`pnpm trace:mrp <file.mrp> [--frames N] [--budget N] [--json]`；
+- 合成测试：`packages/mrp/test/apiTracer.test.ts`、`packages/mrp/test/session.test.ts`
+  （调用未注册跳板 33 自动记录 `trampoline[33]` 并触发 `UNKNOWN_API`）。
+
+## 4. 性能基线
+
+### 4.1 测量方法
+
+- 工具：`pnpm profile:mrp <file.mrp> [--frames N] [--budget N] [--json]`
+  （`scripts/profile-mrp.mjs`，需先 `pnpm build`）；
+- 假时钟固定帧间隔 16.67ms，逐帧 `session.step()`，用 `performance.now()` 测量：
+  - `perFrame.stepMs`：每帧 `step` 墙钟耗时（含定时器、绘制 API、显存提交、音频刷新）；
+  - `perFrame.framebufferFlushMs`：包装 `runtime.framebuffer.flush` 统计的显存回写耗时；
+  - `memory`：`process.memoryUsage()`（heapUsed / rss / external）；
+  - `diagnostics.trace`：API 黑盒追踪汇总；
+- 基准样本：`test/fixtures/bench.mrp`（`pnpm bench:mrp` 生成）——主程序注册 16ms 周期
+  定时器，每帧回调执行 12 次 `mr_fillRect(0, y, 240, 2, color)`（200 帧 = 2400 次绘制
+  API + 2400 次 flush + 1 次 `mr_timerAdd` = 2401 次 API 调用）。
+
+环境：Linux 6.8.0-149-generic x86_64；Node v24.24.0；pnpm 10.34.3；
+Google Chrome 149.0.7827.53（headless）；每次运行 200 帧、重复 3 次取均值。
+
+### 4.2 结果（帧模拟与显存提交）
+
+| 指标 | 优化前（3 次均值） | 优化后（3 次均值） | 变化 |
+|---|---:|---:|---:|
+| 每帧 `step` 均值 | 0.3534 ms | 0.3344 ms | −5.4% |
+| 每帧 `step` p50 | 0.2490 ms | 0.2433 ms | −2.3% |
+| 每帧 `step` p95 | 0.6927 ms | 0.6753 ms | −2.5% |
+| 每帧 flush 均值（2400 次/200 帧） | 0.0714 ms | 0.0415 ms | **−41.9%** |
+| 每帧 flush p95 | 0.1306 ms | 0.0651 ms | **−50.2%** |
+| 进程 RSS（示例运行） | ≈170.6 MB | ≈168.1 MB | ≈持平 |
+| `heapUsed`（加载后 / 200 帧后） | ≈12.98 / 13.94 MB | ≈12.99 / 13.77 MB | ≈持平 |
+
+优化内容（P2 热点）：`VgaFrameBuffer.flush()` 改为复用预分配的整屏回写缓冲
+（小端平台使用 `Uint16Array` 批量复制，非小端回退 `DataView`），消除每次 flush 的
+临时 `Uint8Array` / `DataView` 分配；小区域按行写入复用缓冲的切片。该改动被
+`packages/runtime/test/framebuffer.test.ts` 的像素 / 脏区 golden 测试覆盖。
+
+### 4.3 浏览器帧率基线
+
+- 页面：`hello.mrp` 自动加载运行；Canvas 240×320 缩放上屏；无头 Chrome
+  （`--headless=new --disable-gpu --window-size=1280,900`）通过 CDP 读取顶栏
+  `data-testid="fps"`；
+- 结果：约 3 秒内稳定 **60 FPS**（rAF + Worker tick + 像素转移，演示样本空闲帧无绘制提交），
+  页面无异常；`data-testid="fps"` 每秒更新一次（500ms 窗口平滑）。
+- 说明：无头环境的 FPS 依赖机器负载；该数值用于确认主循环未阻塞，而非精确 benchmark。
+
+### 4.4 复现
+
+```bash
+pnpm bench:mrp
+pnpm build
+for i in 1 2 3; do
+  pnpm profile:mrp test/fixtures/bench.mrp --frames 200 --json
+done
+```
+
+## 5. 已知限制与后续方向
+
+1. **真实 MRP 主程序格式**：需实现 Mythroad Lua 字节码（`start.mr`）解释器 / 固件
+   运行层，才能启动真实商业应用；当前显式拒绝并给出错误。
+2. **真实 `.ext` 重定位**：`MRPGCMAP` 后符号表/重定位与运行上下文（`R0 = 导出表`）
+   仍需真实样本逆向验证；当前 `.ext` 加载仅支持合成 v1 约定。
+3. **真实 HLE API 清单**：当前 33 个合成 HLE API 覆盖绘制 / 定时器 / 字符串 / 内存 /
+   资源 / 音频 / Socket；真实固件 API 函数表与索引映射未建立，追踪器已就位，待真实
+   主程序可启动后补齐。
+4. **资源解码与输入键码**：BMP / MID 等资源仍以原始字节存放在 VFS；键盘 / 指针映射为
+   合成 v1 约定（`MRP_INPUT_EVENT` / `MRP_NETWORK_EVENT`）。
+5. **网络**：浏览器不能开原始 TCP，合成 Socket 由 WebSocket 承载（ADR-0008）。
+
+## 6. 阶段 8 验收状态
+
+- ✅ P0 黑盒追踪器：已实现、常驻会话、CLI + 诊断集成、合成测试；
+- ⚠️ P1 典型样本验证：合成样本启动 / 渲染 / 输入 / 异常退出已覆盖；真实样本仅完成
+  包结构解析与格式诊断，**尚未进入可交互画面**（受 `start.mr` Lua 字节码限制）；
+- ✅ P1 `COMPATIBILITY.md`：本文件；
+- ✅ P1 性能基线：`scripts/profile-mrp.mjs` + 上述可复现数据 + 浏览器 FPS；
+- ✅ P2 热点优化：显存回写复用缓冲（flush 均值降低约 42%）。
+
+**结论**：阶段 8 除「真实商业样本可交互启动」外的可落地项均已完成；该项需要新增
+Lua 字节码 / 固件运行层，超出当前 ARM-only 架构范围，已如实记录为未满足的验收项。

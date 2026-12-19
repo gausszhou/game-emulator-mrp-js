@@ -114,6 +114,9 @@ bridge.close();
   - `loadMain(entryName?, { entryOffset? })`：加载主程序到独立页，写 `SP = STACK_TOP`、
     `LR = SENTINEL_ADDRESS`、`R0 = 扩展目录地址`、`PC = 入口`；条目带 `MRPGCMAP`
     魔数时入口自动 +8；
+    默认优先 `main.bin` / `main.ext`，否则回退第一个 `.bin` / `.ext`；若包内没有 ARM
+    主程序但存在 `start.mr`（真实 MRP 的 Mythroad Lua 字节码），抛出
+    `MrpLoadError`（code `UNSUPPORTED_START_MR`），避免误把 `cfunction.ext` 当作主程序；
   - `startMain({ until?, instructionBudget? })`：从入口运行到哨兵（默认 `0x0001_FFFE`），
     每次启动恢复 `R0 / SP / LR` 入口现场；
   - `loadExtension(name, { exports? })`：校验 `MRPGCMAP`、分配独立代码页与导出表页、

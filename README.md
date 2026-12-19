@@ -4,7 +4,7 @@
 
 设计核心不是"仿真硬件"，而是**虚拟内存管理 + 双向 ABI 桥接 + Mythroad 运行时重构**：指令执行复用 Unicorn Engine 的 Wasm 构建，模拟器主体通过 Emscripten 编译为 Wasm 在浏览器中运行。
 
-> **当前状态：阶段 0–7 已完成。** workspace 六包骨架、CI、Unicorn 2.1.4 ARM
+> **当前状态：阶段 0–7 已完成，阶段 8 部分完成。** workspace 六包骨架、CI、Unicorn 2.1.4 ARM
 > 单架构 Wasm（随仓库分发，见 [ADR-0003](./docs/adr/0003-vendored-unicorn-wasm.md)）、
 > CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 /
 > gzip / VFS / `.ext` 模块加载（[ADR-0004](./docs/adr/0004-mrp-package-and-ext-abi.md)）、
@@ -14,8 +14,11 @@
 > （Canvas 呈现、键盘 / 指针 / 虚拟按键、OPFS / IndexedDB 样本库、Web Worker 会话与
 > 帧像素转移、[ADR-0007](./docs/adr/0007-web-host-canvas-worker.md)），以及异步网络
 > 事件 / WebSocket 驱动与 Web Audio + AudioWorklet 音频输出
-> （[ADR-0008](./docs/adr/0008-async-network-and-web-audio.md)）已落地。
-> 后续阶段按 [ROADMAP.md](./ROADMAP.md) 推进（阶段 8–9 待办）。
+> （[ADR-0008](./docs/adr/0008-async-network-and-web-audio.md)），以及黑盒 API 追踪器、
+> 性能基线、显存回写优化与真实样本兼容性调查（[ADR-0009](./docs/adr/0009-real-sample-compatibility-and-baseline.md)、
+> [COMPATIBILITY.md](./COMPATIBILITY.md)）已落地；真实商业样本使用 `start.mr` Lua
+> 字节码，当前 ARM-only 运行时暂不能启动真实应用。
+> 后续阶段按 [ROADMAP.md](./ROADMAP.md) 推进（阶段 9 待办）。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
 > - 工程采用 pnpm workspace 分包管理（[ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md)）
@@ -111,6 +114,9 @@ pnpm vendor:check # 校验 vendored Unicorn Wasm 产物的 SHA-256（不联网�
 pnpm synthetic:mrp  # 生成合成样本 test/fixtures/synthetic.mrp
 pnpm inspect:mrp test/fixtures/synthetic.mrp [--json]  # 包结构诊断（需先 build）
 pnpm demo:mrp     # 生成浏览器演示样本 apps/web/public/samples/hello.mrp
+pnpm bench:mrp    # 生成性能基线合成样本 test/fixtures/bench.mrp
+pnpm trace:mrp test/fixtures/bench.mrp --frames 5 --json  # API 黑盒追踪（需先 build）
+pnpm profile:mrp <file.mrp> [--frames N] [--json] # 性能基线（需先 build）
 pnpm build:pages  # 按 GitHub Pages 子路径构建 apps/web
 ```
 

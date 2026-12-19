@@ -12,6 +12,7 @@
 | [ADR-0006](./0006-session-loop-and-input-events.md) | 会话主循环：六步帧顺序、输入事件映射、FrameScheduler 端口与故障报告 | 接受 |
 | [ADR-0007](./0007-web-host-canvas-worker.md) | Web 宿主：Worker 会话协议与帧像素转移、Canvas 呈现、输入映射、样本库与 Pages 部署 | 接受 |
 | [ADR-0008](./0008-async-network-and-web-audio.md) | 异步网络事件与错误码、浏览器 WebSocket 驱动、Web Audio / AudioWorklet 输出与离线降级 | 接受 |
+| [ADR-0009](./0009-real-sample-compatibility-and-baseline.md) | 真实样本是 start.mr Lua 字节码的发现、黑盒 API 追踪器、性能基线与显存回写优化 | 接受 |
 
 ## 写作约定
 
