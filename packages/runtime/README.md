@@ -35,7 +35,7 @@ const runtime = new MrpRuntime({
 | 模块 | 导出 | 说明 |
 |---|---|---|
 | `heap.ts` | `HeapAllocator` | 堆区（`0x0060_0000` 起 8MB）8 字节对齐首次适配分配 / 合并 / 泄漏检测；块头写入 Guest 内存 |
-| `framebuffer.ts` | `VgaFrameBuffer` | RGB565 虚拟显存镜像 + 脏矩形 + `flush()` 回写 Guest 内存（`takeCommittedRegion()` 汇总本帧已提交区域）；清屏、点、线、矩形、填充、位图、`toRgba()` |
+| `framebuffer.ts` | `VgaFrameBuffer` | RGB565 虚拟显存镜像 + 脏矩形 + `flush()` 回写 Guest 内存（复用整屏回写缓冲，避免逐次分配；`takeCommittedRegion()` 汇总本帧已提交区域）；清屏、点、线、矩形、填充、位图、`toRgba()` |
 | `timers.ts` | `TimerQueue` | 按 `(dueAt, 插入序)` 排序的定时器队列；周期定时器从触发时刻重排，不补发积压；`shift(offsetMs)` 用于暂停 / 恢复平移未触发条目 |
 | `font.ts` | `BitmapFont` / `FontRenderer` | 1bpp 行位图字形、resolver 缓存、多行 / 缩放文字绘制；字形数据由宿主注入 |
 | `audio.ts` | `AudioService` | 有界环形缓冲（默认 64KiB）+ 小端 16 位 PCM 转 `Int16Array` 交给 `AudioSink`；音量 0..100 → 0..1 |

@@ -23,6 +23,10 @@ export const DEFAULT_SCREEN_WIDTH = 240;
 export const DEFAULT_SCREEN_HEIGHT = 320;
 export const RGB565_BYTES_PER_PIXEL = 2;
 
+/** 当前 JS 运行平台是否为小端（Node / 浏览器均通常为小端）。 */
+const IS_LITTLE_ENDIAN =
+  new Uint8Array(new Uint16Array([0x1234]).buffer)[0] === 0x34;
+
 export interface FrameBufferOptions {
   readonly width?: number;
   readonly height?: number;
@@ -90,6 +94,10 @@ export class VgaFrameBuffer {
   readonly byteLength: number;
 
   readonly #pixels: Uint16Array;
+  /** 回写显存用复用缓冲（避免每次 flush 分配）；大小等于整屏字节数。 */
+  readonly #transferBytes: Uint8Array;
+  readonly #transferWords: Uint16Array | undefined;
+  readonly #transferView: DataView;
   #dirty: MutableDirtyRegion | undefined;
   /** 自上次 takeCommittedRegion() 以来所有 flush() 提交区域的并集。 */
   #committed: MutableDirtyRegion | undefined;
@@ -128,6 +136,11 @@ export class VgaFrameBuffer {
     this.baseAddress = baseAddress;
     this.byteLength = byteLength;
     this.#pixels = new Uint16Array(width * height);
+    this.#transferBytes = new Uint8Array(byteLength);
+    this.#transferView = new DataView(this.#transferBytes.buffer);
+    this.#transferWords = IS_LITTLE_ENDIAN
+      ? new Uint16Array(this.#transferBytes.buffer)
+      : undefined;
     this.refreshFromGuest();
   }
 
@@ -345,36 +358,18 @@ export class VgaFrameBuffer {
     };
     const sliceWidth = region.width * RGB565_BYTES_PER_PIXEL;
     if (region.width === this.width) {
-      const bytes = new Uint8Array(sliceWidth * region.height);
-      const view = new DataView(bytes.buffer);
-      let offset = 0;
-      for (let row = y0; row <= y1; row += 1) {
-        const rowStart = row * this.width;
-        for (let column = x0; column <= x1; column += 1) {
-          view.setUint16(offset, this.#pixels[rowStart + column]!, true);
-          offset += RGB565_BYTES_PER_PIXEL;
-        }
-      }
+      const pixelCount = region.width * region.height;
+      this.#copyPixelsToTransfer(y0 * this.width + x0, pixelCount, 0);
       this.cpu.writeMemory(
         this.baseAddress + (y0 * this.width + x0) * RGB565_BYTES_PER_PIXEL,
-        bytes,
+        this.#transferBytes.subarray(0, pixelCount * RGB565_BYTES_PER_PIXEL),
       );
     } else {
-      const bytes = new Uint8Array(sliceWidth * region.height);
-      const view = new DataView(bytes.buffer);
-      let offset = 0;
       for (let row = y0; row <= y1; row += 1) {
-        const rowStart = row * this.width;
-        for (let column = x0; column <= x1; column += 1) {
-          view.setUint16(offset, this.#pixels[rowStart + column]!, true);
-          offset += RGB565_BYTES_PER_PIXEL;
-        }
-      }
-      for (let row = y0; row <= y1; row += 1) {
-        const rowOffset = (row - y0) * sliceWidth;
+        this.#copyPixelsToTransfer(row * this.width + x0, region.width, 0);
         this.cpu.writeMemory(
           this.baseAddress + (row * this.width + x0) * RGB565_BYTES_PER_PIXEL,
-          bytes.subarray(rowOffset, rowOffset + sliceWidth),
+          this.#transferBytes.subarray(0, sliceWidth),
         );
       }
     }
@@ -388,6 +383,36 @@ export class VgaFrameBuffer {
       if (y1 > this.#committed.y1) this.#committed.y1 = y1;
     }
     return region;
+  }
+
+  /** 把连续像素复制到回写缓冲（小端平台走 Uint16Array，其它平台回退 DataView）。 */
+  #copyPixelsToTransfer(
+    startPixel: number,
+    pixelCount: number,
+    byteOffset: number,
+  ): void {
+    const words = this.#transferWords;
+    if (words !== undefined) {
+      const targetOffset = byteOffset >>> 1;
+      if (pixelCount <= 64) {
+        for (let index = 0; index < pixelCount; index += 1) {
+          words[targetOffset + index] = this.#pixels[startPixel + index]!;
+        }
+      } else {
+        words.set(
+          this.#pixels.subarray(startPixel, startPixel + pixelCount),
+          targetOffset,
+        );
+      }
+      return;
+    }
+    for (let index = 0; index < pixelCount; index += 1) {
+      this.#transferView.setUint16(
+        byteOffset + index * RGB565_BYTES_PER_PIXEL,
+        this.#pixels[startPixel + index]!,
+        true,
+      );
+    }
   }
 
   /**
