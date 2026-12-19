@@ -40,3 +40,7 @@ export type {
   MemoryRegion,
   UnicornVersion,
 } from "@gausszhou/mrp-unicorn";
+
+export * from "./abi.ts";
+export * from "./diagnostics.ts";
+export * from "./memory.ts";
