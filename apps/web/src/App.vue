@@ -68,7 +68,7 @@ onMounted(async () => {
     <footer class="meta">
       <span>仅 Web 宿主</span>
       <span>GPLv2</span>
-      <span>路线图阶段 2：ABI 桥接就绪</span>
+      <span>路线图阶段 3：包加载与 VFS 就绪</span>
     </footer>
   </main>
 </template>
