@@ -11,7 +11,7 @@
 | 合成 `.mrp`（`main.bin` ARM 主程序） | ✅ 可运行 | `test/fixtures/synthetic.mrp`、`apps/web/public/samples/hello.mrp`、`test/fixtures/bench.mrp` |
 | Web 宿主 / Worker / Canvas / 输入 / 样本库 / 音频 / 网络 | ✅ 可用 | 阶段 6–7 实现；浏览器无头实测通过 |
 | `.mrp` 包结构解析（MRPG 头、CRC、条目表、gzip） | ✅ 可用 | 真实样本 `helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp` 均可解析并列出条目 |
-| 真实商业 MRP 应用启动（`start.mr`） | ❌ 不可用 | 真实样本主程序 `start.mr` 是 **Mythroad Lua 字节码**，当前运行时只执行 ARM 代码，未实现 Lua VM / 固件运行层 |
+| 真实商业 MRP 应用启动（`start.mr`） | ❌ 不可用 | 真实样本主程序 `start.mr` 是 **Mythroad Lua 字节码**；已实现 chunk 解析 / Lua 5.0 VM / 基础标准库（ADR-0012），但固件 API 层与真实 `.ext` 桥接未接入，仍无法启动 |
 | 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 可被加载器识别为扩展条目；真实 `CMAP` 符号表 / 重定位与固件上下文尚未对接 |
 | 真实 HLE API 覆盖 | ⚠️ 部分 | 已实现 33 个合成 HLE API；未注册跳板调用由追踪器按 `trampoline[index]` 计数（待真实样本可启动后积累清单） |
 | 真实输入键码 / 存档路径 / 资源格式（BMP/MID 等） | ⚠️ 未验证 | 输入为合成 v1 映射；VFS 可读取条目，但真实资源解码与持久化未做兼容验证 |
@@ -57,9 +57,11 @@
 - 当前运行结果（`pnpm e2e:real`）：包结构诊断成功，启动在 `MrpSession.create`
   阶段以 `UNSUPPORTED_START_MR` 阻塞（exit code 3），未执行任何 Guest 指令 / API。
 
-> 真实 MRP 还需要 `start.mr` 的 Lua 字节码解释器 / 固件运行层，以及 `cfunction.ext`
-> 的真实 `CMAP` 符号重定位与上下文；这是阶段 8 验收「真实样本进入可交互画面」尚未满足的
-> 根因，已记录在 ROADMAP 与 [ADR-0009](./docs/adr/0009-real-sample-compatibility-and-baseline.md)。
+> 真实 MRP 还需要把已实现的 Lua 5.0 VM 接入会话、补齐固件 API 层，以及处理
+> `cfunction.ext` 的真实 `CMAP` 符号重定位与上下文；这是阶段 8 验收
+> 「真实样本进入可交互画面」尚未满足的根因，已记录在 ROADMAP 与
+> [ADR-0009](./docs/adr/0009-real-sample-compatibility-and-baseline.md)、
+> [ADR-0012](./docs/adr/0012-mythroad-lua50-runtime.md)。
 
 ### 本地复现命令
 
@@ -144,8 +146,9 @@ done
 
 ## 5. 已知限制与后续方向
 
-1. **真实 MRP 主程序格式**：需实现 Mythroad Lua 字节码（`start.mr`）解释器 / 固件
-   运行层，才能启动真实商业应用；当前显式拒绝并给出错误。
+1. **真实 MRP 主程序格式**：Mythroad Lua 5.0 字节码解析 / VM / 基础标准库已实现
+   （ADR-0012），但还需接入 `MrpSession`、补齐固件 API 层与真实 `.ext` 桥接，才能
+   启动真实商业应用；当前显式拒绝并给出错误。
 2. **真实 `.ext` 重定位**：`MRPGCMAP` 后符号表/重定位与运行上下文（`R0 = 导出表`）
    仍需真实样本逆向验证；当前 `.ext` 加载仅支持合成 v1 约定。
 3. **真实 HLE API 清单**：当前 33 个合成 HLE API 覆盖绘制 / 定时器 / 字符串 / 内存 /
@@ -164,5 +167,6 @@ done
 - ✅ P1 性能基线：`scripts/profile-mrp.mjs` + 上述可复现数据 + 浏览器 FPS；
 - ✅ P2 热点优化：显存回写复用缓冲（flush 均值降低约 42%）。
 
-**结论**：阶段 8 除「真实商业样本可交互启动」外的可落地项均已完成；该项需要新增
-Lua 字节码 / 固件运行层，超出当前 ARM-only 架构范围，已如实记录为未满足的验收项。
+**结论**：阶段 8 除「真实商业样本可交互启动」外的可落地项均已完成；该项依赖把
+已实现的 Lua 5.0 VM 接入会话并补齐固件 API / 真实 `.ext` 运行层，已如实记录为未满足
+的验收项。

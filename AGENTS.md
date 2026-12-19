@@ -6,7 +6,7 @@
 
 用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
 
-**当前状态：阶段 0–7 与 9 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化，以及契约 / golden / 许可证头 / 畸形输入测试、CI 与 Pages 部署、`NOTICE` 与扩展边界文档已落地；真实商业样本的 `start.mr` 为 Lua 字节码，尚未实现 Lua VM / 固件运行层（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
+**当前状态：阶段 0–7 与 9 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化，以及契约 / golden / 许可证头 / 畸形输入测试、CI 与 Pages 部署、`NOTICE` 与扩展边界文档已落地；真实商业样本的 `start.mr` 为 Mythroad Lua 5.0 字节码，已实现 chunk 解析 / Lua VM / 基础标准库（ADR-0012），但固件 API 层与真实 `.ext` 桥接尚未接入会话（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
 
 ## 必读文档与决策
 
@@ -26,6 +26,7 @@
   - [ADR-0009](docs/adr/0009-real-sample-compatibility-and-baseline.md)：真实样本 start.mr Lua 字节码发现、黑盒 API 追踪器、性能基线与显存回写优化
   - [ADR-0010](docs/adr/0010-release-engineering-and-safety-guards.md)：契约 / golden / 畸形输入 / 许可证头测试、gzip 输出上限、NOTICE 与 CI / Pages 发布护栏
   - [ADR-0011](docs/adr/0011-duplicate-entries-and-pvz-e2e.md)：重复条目名后项覆盖、PvZ 真实样本发现与 e2e:real 端到端检查
+  - [ADR-0012](docs/adr/0012-mythroad-lua50-runtime.md)：Mythroad Lua 5.0 字节码运行时、整数语义、安全预算与真实 ABI 隔离
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界

@@ -77,6 +77,27 @@ I/O（事件队列空时立即继续）。
 预算内被中断后，会话进入 `faulted`，帧结果 `frame.fault` 与 `session.fault`
 给出中断位置，`diagnostics()` 可输出最近 API 调用与完整寄存器快照。
 
+## Mythroad Lua 5.0 运行时
+
+`packages/mrp/src/lua/` 提供纯 TypeScript 的 Lua 5.0 字节码运行时（不经过
+Unicorn，保持 DOM-free，Node / 浏览器共用，见
+[ADR-0012](../../docs/adr/0012-mythroad-lua50-runtime.md)）：
+
+```ts
+import { LuaVm, installStandardLibraries } from "@gausszhou/mrp";
+
+const vm = new LuaVm({ instructionBudget: 1_000_000 }); // 32 位整数 / 字节串语义
+installStandardLibraries(vm);                           // base / string / table / math 子集
+const results = vm.execute(startMrBytes);               // 执行 .mrp 中解压出的 start.mr
+```
+
+- `parseLuaChunk` / `decodeLuaInstruction` 解析 `\x1bMRP`（Lua 5.0.2 魔改）字节码与
+  指令（RK 常量按 `MAXSTACK=250` 判定）；
+- `LuaBudgetError` 不可被 Lua `pcall` 捕获，调用深度默认上限 200；
+- 固件全局（`_com` / `_strCom` / `GetSysInfo` / `file` 等）与真实 `.ext` 桥接尚未实现，
+  Lua 路径也尚未接入 `MrpSession`；当前真实样本仍在会话创建阶段以
+  `UNSUPPORTED_START_MR` 阻塞。
+
 ## API 黑盒追踪与性能基线
 
 - `diagnostics().apiTrace` 与常驻的 `session.tracer`（`ApiTracer`）聚合调用统计：

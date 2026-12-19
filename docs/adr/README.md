@@ -15,6 +15,7 @@
 | [ADR-0009](./0009-real-sample-compatibility-and-baseline.md) | 真实样本是 start.mr Lua 字节码的发现、黑盒 API 追踪器、性能基线与显存回写优化 | 接受 |
 | [ADR-0010](./0010-release-engineering-and-safety-guards.md) | 契约 / golden / 畸形输入 / 许可证头测试、gzip 输出上限、NOTICE 与 CI/Pages 发布护栏 | 接受 |
 | [ADR-0011](./0011-duplicate-entries-and-pvz-e2e.md) | 重复条目名后项覆盖、PvZ 真实样本发现与 `pnpm e2e:real` 端到端检查 | 接受 |
+| [ADR-0012](./0012-mythroad-lua50-runtime.md) | Mythroad Lua 5.0 字节码运行时、整数语义、安全预算与真实 ABI 隔离 | 接受 |
 
 ## 写作约定
 

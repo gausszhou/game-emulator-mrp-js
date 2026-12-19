@@ -5,7 +5,8 @@
 
 > 当前进度：**阶段 0–7 与阶段 9 已完成；阶段 8 部分完成**（阶段 8 的追踪器、兼容性文档、
 > 性能基线与显存回写优化已完成；真实商业样本 `start.mr` 为 Mythroad Lua 字节码，
-> 当前 ARM-only 运行时无法启动真实应用，见 [COMPATIBILITY.md](./COMPATIBILITY.md) 与
+> 已实现 Lua 5.0 VM 与基础标准库（ADR-0012），但固件 API 层 / 真实 `.ext` 桥接尚未
+> 完成、Lua 路径未接入会话，见 [COMPATIBILITY.md](./COMPATIBILITY.md) 与
 > ADR-0009）。阶段 9 的测试基础设施、CI/Pages 发布流水线、NOTICE / GPLv2 规范、
 > 畸形输入安全上限与扩展评估已完成。
 > 架构基线见 [DESIGN_ARCH.md](./DESIGN_ARCH.md)，首批决策见
@@ -231,8 +232,10 @@ pal / unicorn ──▶ （零依赖）
 
 > 阶段 8 当前验收状态：追踪器、兼容性文档、性能基线与显存回写优化均已完成并可复测；
 > 公开真实样本（`helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp`）的包解析正常，
-> 但其主程序 `start.mr` 是 Mythroad Lua 字节码，当前 ARM-only 运行时未实现 Lua VM /
-> 固件运行层，因此「真实样本进入可交互画面」尚未满足（详见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
+> 但其主程序 `start.mr` 是 Mythroad Lua 字节码；Lua 5.0 VM 与基础标准库已实现
+> （[ADR-0012](docs/adr/0012-mythroad-lua50-runtime.md)），但固件运行层 / 真实 `.ext`
+> 桥接尚未实现、Lua 路径未接入会话，因此「真实样本进入可交互画面」尚未满足（详见
+> [COMPATIBILITY.md](./COMPATIBILITY.md)）。
 > 另有用户提供的 `植物大战僵尸.mrp`（`.tmp/roms/`，不提交）：112 条目 / 含重复
 > `start.mr` 与 `game.ext` 等 4 个 ARM 扩展；已据此支持重复条目名解析并加入
 > `pnpm e2e:real` 本地真实样本端到端检查，启动仍因 `start.mr` Lua 字节码阻塞。

@@ -20,7 +20,9 @@
 > 畸形输入测试、CI 与 GitHub Pages 部署、`NOTICE` 与扩展边界文档
 > （[ADR-0010](./docs/adr/0010-release-engineering-and-safety-guards.md)、
 > [docs/EXTENSIONS.md](./docs/EXTENSIONS.md)）已落地；真实商业样本使用 `start.mr` Lua
-> 字节码，当前 ARM-only 运行时暂不能启动真实应用。
+> 字节码，已实现 Mythroad Lua 5.0 字节码解析、VM 与基础标准库
+> （[ADR-0012](./docs/adr/0012-mythroad-lua50-runtime.md)），但固件 API 层与真实
+> `.ext` 桥接尚未完成、Lua 路径尚未接入会话，真实商业样本暂不能启动。
 > 阶段验收缺口见 [ROADMAP.md](./ROADMAP.md) 与 [COMPATIBILITY.md](./COMPATIBILITY.md)。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）

@@ -226,7 +226,9 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - **真实样本格式发现**：公开 MRP 样本的 `start.mr` 是 Mythroad Lua 字节码（`\x1bMRP` 头 + Lua
   符号），`cfunction.ext` 是 `MRPGCMAP` + ARM 原生扩展；主程序不是 ARM 代码。加载器在
   无 `main.bin`/`main.ext` 但存在 `start.mr` 时返回 `MrpLoadError("UNSUPPORTED_START_MR")`，
-  不再误把 `cfunction.ext` 当主程序；Lua VM / 固件运行层尚未实现；
+  不再误把 `cfunction.ext` 当主程序；已实现 Mythroad Lua 5.0 chunk 解析、VM 与基础
+  标准库（见下文与 [ADR-0012](./adr/0012-mythroad-lua50-runtime.md)），固件运行层 /
+  真实 `.ext` 桥接尚未实现，Lua 路径尚未接入 `MrpSession`；
 - **黑盒追踪**：`ApiTracer` 常驻 `AbiBridge.onApiCall`，有界聚合未知跳板调用、失败调用与
   API 使用统计，`session.tracer` / `diagnostics().apiTrace` / 诊断报告 / `pnpm trace:mrp`
   可读输出；未知跳板调用直接作为「缺失 API」证据；
@@ -263,6 +265,18 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   拒绝逻辑移除）；
 - 新增 `pnpm e2e:real` 本地真实样本端到端 CLI：结构诊断 → 会话创建 / 启动 / 逐帧；
   当前 PvZ 在 create 阶段因 `UNSUPPORTED_START_MR` 返回退出码 3（Lua 字节码运行层缺失）。
+
+**Mythroad Lua 5.0 运行时**（[ADR-0012](./adr/0012-mythroad-lua50-runtime.md)）：
+
+- `packages/mrp/src/lua/` 提供 `parseLuaChunk` / `decodeLuaInstruction`（`\x1bMRP`
+  0x80 / 0x50 头、35 条 opcode、RK 常量按 `MAXSTACK=250` 区分寄存器与常量）、
+  `LuaVm` / `LuaTable` / `LuaClosure` 等值模型、VM（闭包伪指令、vararg `arg` 表、
+  元方法、`pcall`、调用深度上限 200、指令预算 `LuaBudgetError` 不可被 `pcall` 吞掉）
+  与基础标准库（base / string / table / math 子集，字符串按 0..255 字节串、number
+  按 32 位有符号整数）；
+- 当前只提供库级 API，尚未接入 `MrpSession`、Worker 与 Web UI；真实样本仍以
+  `UNSUPPORTED_START_MR`（exit 3）阻塞。后续实现固件 API 层与真实 `.ext` 的
+  150 槽 ABI（与 `0x0001_0000` 的 33 个合成跳板隔离）。
 
 ---
 
