@@ -247,17 +247,29 @@ describe("畸形输入防护", () => {
     expectError(badOffset, "BAD_HEADER");
   });
 
-  it("拒绝没有条目、条目重名与非法 gzip 数据", async () => {
+  it("拒绝没有条目与非法 gzip 数据；允许重复条目名并按后项覆盖、给出警告", async () => {
     expectError(buildMrp({ entries: [] }).bytes, "NO_ENTRIES");
-    expectError(
+    const duplicate = parseMrp(
       buildMrp({
         entries: [
           { name: "dup.bin", data: bytes("1"), compress: false },
           { name: "dup.bin", data: bytes("2"), compress: false },
         ],
       }).bytes,
-      "DUPLICATE_ENTRY",
     );
+    expect(duplicate.entries.map((entry) => entry.name)).toEqual([
+      "dup.bin",
+      "dup.bin",
+    ]);
+    expect(duplicate.getEntry("dup.bin")?.dataOffset).toBe(
+      duplicate.entries[1]!.dataOffset,
+    );
+    expect(new TextDecoder().decode(await duplicate.readEntry("dup.bin"))).toBe(
+      "2",
+    );
+    expect(duplicate.diagnostics.warnings).toEqual([
+      "存在重复条目名（按后项覆盖前项解析）：dup.bin",
+    ]);
 
     // 不以 gzip 压缩、但内容恰好以 gzip 魔数开头 → 读取时解压失败
     const bogusGzip = buildMrp({

@@ -40,7 +40,6 @@ export type MrpFormatErrorCode =
   | "UNSUPPORTED_FORMAT"
   | "BAD_HEADER"
   | "NO_ENTRIES"
-  | "DUPLICATE_ENTRY"
   | "ENTRY_NOT_FOUND"
   | "BAD_GZIP";
 
@@ -410,12 +409,14 @@ export class MrpPackage {
     if (entries.length === 0) {
       throw new MrpFormatError("MRP 包中没有任何有效文件条目", "NO_ENTRIES");
     }
-    const names = new Set<string>();
+    const seenNames = new Set<string>();
+    const duplicateNames = new Set<string>();
     for (const entry of entries) {
-      if (names.has(entry.name)) {
-        throw new MrpFormatError(`MRP 包内条目名称重复：${entry.name}`, "DUPLICATE_ENTRY");
+      if (seenNames.has(entry.name)) {
+        duplicateNames.add(entry.name);
+      } else {
+        seenNames.add(entry.name);
       }
-      names.add(entry.name);
     }
 
     const blocks = parseDataBlocks(data, fileSize, tableEnd);
@@ -432,6 +433,11 @@ export class MrpPackage {
       });
 
     const warnings: string[] = [];
+    if (duplicateNames.size > 0) {
+      warnings.push(
+        `存在重复条目名（按后项覆盖前项解析）：${[...duplicateNames].join(", ")}`,
+      );
+    }
     if (header.actualFileSize !== header.declaredFileSize) {
       warnings.push(
         `实际文件大小 ${header.actualFileSize} 与头部声明 ${header.declaredFileSize} 不一致（按声明大小解析）`,
