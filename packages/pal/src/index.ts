@@ -5,8 +5,8 @@
  *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
  * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
  *
- * 本包只包含宿主必须实现的端口接口，零运行时依赖，将在后续阶段逐步补齐
- * Surface / AudioSink / Storage / Clock / InputSource / NetworkSink 等契约。
+ * 本包只包含宿主必须实现的端口接口，零运行时依赖，后续阶段逐步补齐
+ * Surface / AudioSink / Clock / InputSource / NetworkSink 等契约。
  */
 
-export {};
+export type { SandboxStorage } from "./storage.ts";
