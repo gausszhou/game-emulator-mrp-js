@@ -20,6 +20,9 @@
     "inspect:mrp": "node scripts/inspect-mrp.mjs",
     "synthetic:mrp": "node scripts/build-synthetic-mrp.mjs",
     "demo:mrp": "node scripts/build-demo-mrp.mjs",
+    "bench:mrp": "node scripts/build-bench-mrp.mjs",
+    "trace:mrp": "node scripts/trace-mrp.mjs",
+    "profile:mrp": "node scripts/profile-mrp.mjs",
     "build:pages": "pnpm --filter @gausszhou/mrp-web build:pages"
   },
   "devDependencies": {
