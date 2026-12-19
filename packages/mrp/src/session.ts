@@ -529,6 +529,7 @@ export class MrpSession {
           diagnosticsLimit:
             options.diagnosticsLimit ?? DEFAULT_DIAGNOSTICS_LIMIT,
           onApiRecord: (record) => tracer.record(record),
+          vfs: runtime.vfs,
           ...(options.extGlyphProvider !== undefined
             ? { glyphProvider: options.extGlyphProvider }
             : {}),

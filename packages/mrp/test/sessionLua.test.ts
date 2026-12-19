@@ -7,9 +7,30 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { MrpSession } from "../src/index.ts";
+import { MrpSession, VirtualFileSystem } from "../src/index.ts";
+import {
+  FILE_WRITE_HELPER_WORDS,
+  buildFileAccessExtension,
+} from "./fileExt.ts";
 import { encodeABC, encodeABx, encodeLuaChunk } from "./lua/chunkBuilder.ts";
 import { buildSyntheticPackage } from "./pkg.ts";
+
+class MemoryStorage {
+  readonly files = new Map<string, Uint8Array>();
+  list(): readonly string[] {
+    return [...this.files.keys()];
+  }
+  read(path: string): Uint8Array | undefined {
+    const data = this.files.get(path);
+    return data === undefined ? undefined : new Uint8Array(data);
+  }
+  write(path: string, data: Uint8Array): void {
+    this.files.set(path, new Uint8Array(data));
+  }
+  remove(path: string): void {
+    this.files.delete(path);
+  }
+}
 
 const DRAW_EXT_IMAGE_SIZE = 0x80;
 
@@ -230,5 +251,63 @@ describe("MrpSession：Lua / 真实 ABI 路径", () => {
     } finally {
       session.dispose();
     }
+  });
+
+  it("Lua 会话的真实文件槽写入会话 VFS 并持久化到沙盒存储", async () => {
+    const extension = buildFileAccessExtension(FILE_WRITE_HELPER_WORDS);
+    const startMr = encodeLuaChunk({
+      maxStackSize: 5,
+      constants: [
+        { type: "string", value: "_strCom" },
+        { type: "number", value: 800 },
+        { type: "string", value: bytesAsLuaString(extension) },
+        { type: "number", value: 0 },
+        { type: "number", value: 801 },
+        { type: "string", value: "slot1.dat\0" },
+        { type: "number", value: 1204 },
+      ],
+      code: [
+        encodeABx("GETGLOBAL", 0, 0),
+        encodeABx("LOADK", 1, 1),
+        encodeABx("LOADK", 2, 2),
+        encodeABx("LOADK", 3, 3),
+        encodeABC("CALL", 0, 4, 1),
+        encodeABx("GETGLOBAL", 0, 0),
+        encodeABx("LOADK", 1, 4),
+        encodeABx("LOADK", 2, 5),
+        encodeABx("LOADK", 3, 6),
+        encodeABC("CALL", 0, 4, 1),
+        encodeABC("RETURN", 0, 1, 0),
+      ],
+    });
+    const packageBytes = buildSyntheticPackage([
+      { name: "start.mr", data: startMr },
+      { name: "write.ext", data: extension },
+    ]);
+    const storage = new MemoryStorage();
+    const vfs = new VirtualFileSystem({ storage });
+    const session = await MrpSession.create({
+      packageBytes,
+      clock: { now: () => 0 },
+      frameInstructionBudget: 100_000,
+      vfs,
+    });
+    try {
+      session.start();
+      expect(session.state).toBe("running");
+      expect(session.fault).toBeUndefined();
+      expect(session.runtime.vfs).toBe(vfs);
+      const expected = new TextEncoder().encode("hello");
+      expect(vfs.readFile("/saves/slot1.dat")).toEqual(expected);
+      expect(storage.files.get("/saves/slot1.dat")).toEqual(expected);
+    } finally {
+      session.dispose();
+    }
+
+    // 同一份沙盒存储重建 VFS 后仍能读到文件，等价于下次会话加载存档。
+    const nextVfs = new VirtualFileSystem({ storage });
+    expect(nextVfs.readFile("/saves/slot1.dat")).toEqual(
+      new TextEncoder().encode("hello"),
+    );
   });
 });

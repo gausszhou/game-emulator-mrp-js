@@ -11,7 +11,11 @@
  * 定时器与诊断；真实扩展的图形/输入槽仍在补齐中。
  */
 
-import type { ApiCallRecord, MrpPackage } from "@gausszhou/mrp-core";
+import {
+  VirtualFileSystem,
+  type ApiCallRecord,
+  type MrpPackage,
+} from "@gausszhou/mrp-core";
 import type { InputEvent } from "@gausszhou/mrp-pal";
 import {
   REAL_EXT_STUB_BASE,
@@ -47,6 +51,12 @@ export interface LuaSessionBackendOptions {
   readonly onPrint?: (text: string) => void;
   /** 真实扩展的可选字形提供者。 */
   readonly glyphProvider?: RealExtGlyphProvider;
+  /**
+   * 会话 VFS。真实槽 / Lua 固件的文件读写共用它，写入也会写穿到它的
+   * `SandboxStorage`（如果配置了），从而把存档保留到下次会话。
+   * 省略时新建一个仅本次会话有效、不持久化的 VFS。
+   */
+  readonly vfs?: VirtualFileSystem;
 }
 
 export interface LuaSessionDiagnostics {
@@ -215,7 +225,55 @@ export class LuaSessionBackend {
       options.onApiRecord?.(record);
     };
 
-    const fs = { read: (name: string): Uint8Array | undefined => files.get(name) };
+    const vfs = options.vfs ?? new VirtualFileSystem();
+    const vfsPath = (name: string): string | undefined => {
+      if (name.length === 0) return undefined;
+      return name.startsWith("/") ? name : `/${name}`;
+    };
+    const fs = {
+      read: (name: string): Uint8Array | undefined => {
+        const path = vfsPath(name);
+        if (path !== undefined) {
+          try {
+            const stored = vfs.readFile(path);
+            if (stored !== undefined) return stored;
+          } catch {
+            // 非法路径按不存在处理；包内只读条目仍按原样回退。
+          }
+        }
+        return files.get(name);
+      },
+      write: (name: string, data: Uint8Array): boolean => {
+        const path = vfsPath(name);
+        if (path === undefined) return false;
+        try {
+          vfs.writeFile(path, data);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      exists: (name: string): boolean => {
+        const path = vfsPath(name);
+        if (path !== undefined) {
+          try {
+            if (vfs.exists(path)) return true;
+          } catch {
+            // 非法路径按不存在处理。
+          }
+        }
+        return files.has(name);
+      },
+      remove: (name: string): void => {
+        const path = vfsPath(name);
+        if (path === undefined) return;
+        try {
+          vfs.deleteFile(path);
+        } catch {
+          // 非法路径或已删除按 no-op 处理。
+        }
+      },
+    };
     const realExtOptions: RealExtRuntimeOptions = {
       filesystem: fs,
       clock: luaClock,
