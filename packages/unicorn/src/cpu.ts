@@ -114,8 +114,11 @@ export class UnicornCpu {
   #closed = false;
   #stopRequested = false;
   #hookError: unknown = undefined;
+  #budgetActive = false;
+  #budgetRemaining = 0;
+  #budgetExhausted = false;
   #codeHookCount = 0;
-  #executedWithoutHooks = false;
+  #executedWithoutCodeHooks = false;
 
   private constructor(
     nativeModule: NativeUnicornModule,
@@ -148,6 +151,7 @@ export class UnicornCpu {
       throw wrapNativeError("uc_open", error);
     }
     const cpu = new UnicornCpu(native, instance);
+    cpu.#installBudgetHook();
     if (options.mode === "thumb") {
       cpu.setMode("thumb");
     }
@@ -325,7 +329,7 @@ export class UnicornCpu {
         throw wrapNativeError("uc_mem_write", error);
       }
     }
-    this.#executedWithoutHooks = false;
+    this.#executedWithoutCodeHooks = false;
   }
 
   /**
@@ -371,13 +375,14 @@ export class UnicornCpu {
       }
     }
 
-    // 之前没有钩子时翻译出的 TB 不会回调钩子；此时先清空 TB 缓存。
-    if (this.#executedWithoutHooks) {
+    // 注册首个代码钩子前，若代码曾在不含用户代码钩子的情况下执行过，
+    // 已翻译的 TB 可能没有代码钩子调用点，需要清空 TB 缓存。
+    if (hookType === this.#module.HOOK_CODE && this.#executedWithoutCodeHooks) {
       this.flushTranslationCache();
     }
 
     const listener = (...args: unknown[]): void => {
-      if (this.#closed) return;
+      if (this.#closed || this.#budgetExhausted) return;
       const address = Number(args[1]);
       const size = Number(args[2]);
       try {
@@ -406,8 +411,7 @@ export class UnicornCpu {
     } catch (error) {
       throw wrapNativeError("uc_hook_add", error);
     }
-    this.#codeHookCount += 1;
-
+    if (hookType === this.#module.HOOK_CODE) this.#codeHookCount += 1;
     let active = true;
     return {
       get active(): boolean {
@@ -416,7 +420,7 @@ export class UnicornCpu {
       remove: (): void => {
         if (!active) return;
         active = false;
-        this.#codeHookCount -= 1;
+        if (hookType === this.#module.HOOK_CODE) this.#codeHookCount -= 1;
         try {
           this.#native.hook_del(hook);
         } catch (error) {
@@ -433,8 +437,13 @@ export class UnicornCpu {
    * 实际起始 PC 为清最低位后的偶数地址。本轮返回后 `pc` / `mode` 描述
    * 可恢复现场（预算耗尽时用 `resumeAddress()` 即可继续）。
    *
-   * 该 Wasm 构建为单线程，不支持 Unicorn 的 timeout 参数（否则进程中止），
-   * 因此本轮只接受指令数预算。
+   * 该 Wasm 构建为单线程，不支持 Unicorn 的 timeout 参数（否则进程中止）；
+   * 实测其原生指令计数参数 `count > 0` 或全局代码钩子在翻译块内发生访存
+   * 异常（该块不以分支结尾）时会触发 Wasm `memory access out of bounds` 并
+   * 破坏实例（详见 ADR-0005）。因此这里始终以 `count = 0` 调用原生
+   * `uc_emu_start`，指令预算改由常驻 `UC_HOOK_BLOCK` 钩子按基本块指令数
+   * 保守扣减并调用 `uc_emu_stop()` 中断：若下一基本块放不进剩余预算，
+   * 就在块开始处停止（实际执行数不超过预算，PC 停在该块首址，可安全续跑）。
    */
   emuStart(startAddress: number, options: EmuStartOptions = {}): ExecutionResult {
     this.#assertOpen();
@@ -460,22 +469,29 @@ export class UnicornCpu {
     const thumb = isThumbAddress(startAddress);
     this.#stopRequested = false;
     this.#hookError = undefined;
-    if (this.#codeHookCount === 0) this.#executedWithoutHooks = true;
+    if (this.#codeHookCount === 0) this.#executedWithoutCodeHooks = true;
+    this.#budgetActive = budget > 0;
+    this.#budgetRemaining = budget;
+    this.#budgetExhausted = false;
     this.setMode(thumb ? "thumb" : "arm");
 
     let nativeFailure: unknown;
     try {
       // 入口地址的最低位交给 Unicorn 解释为 interworking（bit0=1 → Thumb），
       // 不能提前清掉，否则会回到 CPSR.T 之前的模式。
-      this.#native.emu_start(startAddress >>> 0, until ?? 0, 0, budget);
+      this.#native.emu_start(startAddress >>> 0, until ?? 0, 0, 0);
     } catch (error) {
       nativeFailure = error;
     }
 
     const hookError = this.#hookError;
-    this.#hookError = undefined;
     const stopRequested = this.#stopRequested;
+    const budgetExhausted = this.#budgetExhausted;
+    this.#hookError = undefined;
     this.#stopRequested = false;
+    this.#budgetActive = false;
+    this.#budgetExhausted = false;
+    this.#budgetRemaining = 0;
     if (hookError !== undefined) {
       throw hookError;
     }
@@ -488,6 +504,8 @@ export class UnicornCpu {
     let reason: ExecutionStopReason;
     if (stopRequested) {
       reason = "stopped";
+    } else if (budgetExhausted) {
+      reason = "budget";
     } else if (until !== undefined && pc === until) {
       reason = "until";
     } else if (budget > 0) {
@@ -496,6 +514,51 @@ export class UnicornCpu {
       reason = "stopped";
     }
     return { reason, pc, mode, thumb: mode === "thumb" };
+  }
+
+  /**
+   * 安装常驻的指令预算钩子（基本块钩子；必须早于所有用户钩子注册）。
+   *
+   * 使用 `UC_HOOK_BLOCK` 而非 `UC_HOOK_CODE` 或原生 count 的原因（ADR-0005）：
+   * 该 Wasm 构建在存在全局代码钩子或原生 count>0 时，若翻译块内发生访存异常
+   * 且该块不以分支结束，会触发 Wasm `memory access out of bounds` 并破坏实例。
+   * 基本块钩子 + 原生 count=0 不触发该缺陷；代价是预算按基本块粒度保守中断：
+   * 当下一基本块的指令数超过剩余预算时，在块开始处停止（实际执行数不超过预算），
+   * PC 停在该块首地址，可以安全续跑。
+   */
+  #installBudgetHook(): void {
+    const listener = (...args: unknown[]): void => {
+      if (this.#closed || !this.#budgetActive) return;
+      const size = Number(args[2]);
+      let thumb = false;
+      try {
+        thumb =
+          (this.#native.reg_read_i32(this.#registerIds.cpsr) & CPSR_THUMB_BIT) !==
+          0;
+      } catch {
+        thumb = false;
+      }
+      const instructionBytes = thumb ? 2 : 4;
+      const blockInstructions = Math.max(
+        1,
+        Math.floor(Number.isFinite(size) && size > 0 ? size / instructionBytes : 1),
+      );
+      if (this.#budgetRemaining < blockInstructions) {
+        this.#budgetExhausted = true;
+        try {
+          this.#native.emu_stop();
+        } catch {
+          // 停止失败时保留预算耗尽标记，由本轮返回状态报告
+        }
+        return;
+      }
+      this.#budgetRemaining -= blockInstructions;
+    };
+    try {
+      this.#native.hook_add(this.#module.HOOK_BLOCK, listener);
+    } catch (error) {
+      throw wrapNativeError("uc_hook_add", error);
+    }
   }
 
   /** 请求停止当前或下一次 `emuStart` 执行。 */

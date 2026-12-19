@@ -197,34 +197,50 @@ describe("ARM 执行", () => {
   it("指令预算可中断并用 resumeAddress 恢复（ARM）", async () => {
     const cpu = await newCpu();
     cpu.mapMemory(CODE_BASE, 0x1000);
+    // 三个基本块（每块 2 条指令，由分支分隔）：
+    //   [mov r0,#0; b +0] ; [add r0,r0,#1; b +0] ; [add r0,r0,#1; bx lr]
     cpu.writeMemory(
       CODE_BASE,
-      armBytes([...armMovImm(0), ARM_ADD_1, ARM_ADD_1, ARM_ADD_1, ARM_BX_LR]),
+      armBytes([
+        ...armMovImm(0),
+        0xea00_0000, // b CODE_BASE+0x08? -> 下一块入口 0x0c（见下方布局）
+        ARM_ADD_1,
+        ARM_ADD_1,
+        0xea00_0000,
+        ARM_ADD_1,
+        ARM_ADD_1,
+        ARM_BX_LR,
+      ]),
     );
     cpu.writeRegister("lr", CODE_BASE + 0x40);
     const until = CODE_BASE + 0x40;
 
-    const first = cpu.emuStart(CODE_BASE, { until, instructionBudget: 2 });
+    // 预算按基本块粒度保守扣减：1 条指令 < 首块 2 条指令 → 块开始处即中断
+    const tooSmall = cpu.emuStart(CODE_BASE, {
+      until,
+      instructionBudget: 1,
+    });
+    expect(tooSmall).toMatchObject({
+      reason: "budget",
+      pc: CODE_BASE,
+      mode: "arm",
+    });
+    expect(cpu.readRegister("r0")).toBe(0);
+
+    // 预算 4 = 前两个基本块各 2 条指令；剩余 0，下一块开始处中断
+    const first = cpu.emuStart(CODE_BASE, { until, instructionBudget: 4 });
     expect(first.reason).toBe("budget");
-    expect(first.pc).toBe(CODE_BASE + 0x08);
+    expect(first.pc).toBe(CODE_BASE + 0x18);
     expect(first.mode).toBe("arm");
     expect(cpu.readRegister("r0")).toBe(1);
 
     const second = cpu.emuStart(cpu.resumeAddress(), {
       until,
-      instructionBudget: 2,
+      instructionBudget: 4,
     });
-    expect(second.reason).toBe("budget");
-    expect(second.pc).toBe(CODE_BASE + 0x10);
-    expect(cpu.readRegister("r0")).toBe(3);
-
-    const third = cpu.emuStart(cpu.resumeAddress(), {
-      until,
-      instructionBudget: 2,
-    });
-    expect(third.reason).toBe("until");
-    expect(third.pc).toBe(until);
-    expect(cpu.readRegister("r0")).toBe(3);
+    expect(second.reason).toBe("until");
+    expect(second.pc).toBe(until);
+    expect(cpu.readRegister("r0")).toBe(2);
   });
 
   it("非法的 instructionBudget 与 until 参数被拒绝", async () => {
@@ -248,13 +264,22 @@ describe("Thumb 执行与 ARM / Thumb 互调", () => {
   it("按入口地址最低位进入 Thumb 模式并预算恢复", async () => {
     const cpu = await newCpu();
     cpu.mapMemory(CODE_BASE, 0x1000);
-    const thumb = new Uint8Array([
-      0x00, 0x20, // movs r0, #0
-      0x01, 0x30, // adds r0, #1
-      0x01, 0x30, // adds r0, #1
-      0x01, 0x30, // adds r0, #1
-      0x70, 0x47, // bx lr
-    ]);
+    // 三个基本块（每块 2 条 Thumb 指令，由短分支分隔）：
+    //   [movs r0,#0; b +2] ; [adds r0,#1; b +2] ; [adds r0,#1; bx lr]
+    const thumb = new Uint8Array(
+      [
+        0x2000, // movs r0, #0
+        0xe001, // b 到 +8（PC=2+4，offset=2 → imm11=1）
+        0x3001, // 被跳过
+        0x3001, // 被跳过
+        0x3001, // adds r0, #1   （偏移 8）
+        0xe001, // b 到 +16（PC=10+4，offset=2 → imm11=1）
+        0x3001, // 被跳过
+        0x3001, // 被跳过
+        0x3001, // adds r0, #1   （偏移 16）
+        0x4770, // bx lr
+      ].flatMap((halfword) => [halfword & 0xff, (halfword >>> 8) & 0xff]),
+    );
     const thumbBase = CODE_BASE + 0x100;
     cpu.writeMemory(thumbBase, thumb);
     cpu.writeRegister("lr", CODE_BASE + 0x120);
@@ -266,20 +291,20 @@ describe("Thumb 执行与 ARM / Thumb 互调", () => {
     });
     expect(first).toMatchObject({
       reason: "budget",
-      pc: thumbBase + 4,
+      pc: thumbBase + 8,
       mode: "thumb",
       thumb: true,
     });
-    expect(cpu.readRegister("r0")).toBe(1);
-    expect(cpu.resumeAddress()).toBe(thumbBase + 5);
+    expect(cpu.readRegister("r0")).toBe(0);
+    expect(cpu.resumeAddress()).toBe(thumbBase + 9);
 
     const second = cpu.emuStart(cpu.resumeAddress(), {
       until,
       instructionBudget: 2,
     });
-    expect(second).toMatchObject({ reason: "budget", pc: thumbBase + 8 });
-    expect(cpu.readRegister("r0")).toBe(3);
-    expect(cpu.resumeAddress()).toBe(thumbBase + 9);
+    expect(second).toMatchObject({ reason: "budget", pc: thumbBase + 16 });
+    expect(cpu.readRegister("r0")).toBe(1);
+    expect(cpu.resumeAddress()).toBe(thumbBase + 17);
 
     const third = cpu.emuStart(cpu.resumeAddress(), {
       until,
@@ -289,7 +314,7 @@ describe("Thumb 执行与 ARM / Thumb 互调", () => {
     expect(third.pc).toBe(until);
     // bx lr 跳转到偶数地址，切回 ARM 模式
     expect(third.mode).toBe("arm");
-    expect(cpu.readRegister("r0")).toBe(3);
+    expect(cpu.readRegister("r0")).toBe(2);
   });
 
   it("ARM 经 BX 进入 Thumb，再经 BX 返回 ARM", async () => {
