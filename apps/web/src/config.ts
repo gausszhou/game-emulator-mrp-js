@@ -14,4 +14,4 @@ export const PAGES_BASE = "/game-emulator-mrp-js/";
 
 /** 应用显示名与当前阶段提示。 */
 export const APP_TITLE = "MRP 模拟器";
-export const APP_STAGE_LABEL = "阶段 1 · CPU 后端自检";
+export const APP_STAGE_LABEL = "阶段 2 · ABI 桥接";
