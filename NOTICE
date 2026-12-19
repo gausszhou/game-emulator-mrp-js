@@ -1,0 +1,35 @@
+MRP 模拟器（game-emulator-mrp-js）
+Copyright (C) 2026 gausszhou
+License: GPL-2.0-or-later（全文见仓库根目录 LICENSE）
+
+本文件列明随本项目分发或构建产物中包含的第三方组件。
+
+===============================================================================
+1. Unicorn Engine 2.1.4（ARM / Thumb CPU 仿真内核）
+===============================================================================
+来源：
+  - https://github.com/unicorn-engine/unicorn
+  - 许可证：GNU General Public License, version 2 (GPL-2.0)
+
+本项目通过 Emscripten 构建产物（Wasm）使用 Unicorn Engine，对应源码可从上述
+仓库获取（版本 2.1.4，与运行时 uc_version() 返回的 2.1.4 一致）。
+
+===============================================================================
+2. @alexaltea/unicorn-js 2.1.4（Unicorn 的 Emscripten / JS 封装）
+===============================================================================
+来源：
+  - https://github.com/AlexAltea/unicorn.js
+  - 发布提交：560284c59c11c8d6c94d537f4354339f069ddcdf
+  - 许可证：GPL-2.0
+
+随仓库分发的文件：
+  - packages/unicorn/vendor/unicorn_arm.cjs
+    （上游 npm tarball 中的 dist/unicorn_arm.js，仅将扩展名改为 .cjs；内容未修改）
+  - 产物 SHA-256：13b0852dc0d9bdac7f25728913d57a496feee29b607388ac47d7e3344dec8422
+  - npm tarball SHA-256：f071d202289df08859bbfa0abe4cfebc7de44bd92988ab747c55a937cdfa2c9b
+  - 获取 / 校验脚本：scripts/fetch-unicorn-wasm.mjs
+  - 版本与重建说明：packages/unicorn/vendor/README.md
+
+分发义务说明：本项目以 GPLv2 发布，随构建产物一并提供上述组件的对应源码获取
+方式与完整许可证文本（LICENSE），不附加额外限制。重建步骤与校验哈希见
+packages/unicorn/vendor/README.md。

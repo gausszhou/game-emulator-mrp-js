@@ -14,7 +14,9 @@
     "preview": "pnpm --filter @gausszhou/mrp-web preview",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "vendor:check": "node scripts/fetch-unicorn-wasm.mjs --check",
+    "vendor:fetch": "node scripts/fetch-unicorn-wasm.mjs"
   },
   "devDependencies": {
     "typescript": "catalog:",

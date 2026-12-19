@@ -6,6 +6,7 @@
 |---|---|---|
 | [ADR-0001](./0001-web-only-host.md) | 宿主范围：仅支持 Web 浏览器，不支持 iOS / Android 原生平台 | 接受 |
 | [ADR-0002](./0002-pnpm-workspace-packages.md) | 工程组织：pnpm workspace，按 pal / unicorn / core / runtime / mrp / web 分包 | 接受 |
+| [ADR-0003](./0003-vendored-unicorn-wasm.md) | CPU 后端：固定版本 Unicorn 2.1.4 ARM 单架构 Wasm 产物随仓库分发 | 接受 |
 
 ## 写作约定
 
