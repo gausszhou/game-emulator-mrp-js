@@ -6,8 +6,8 @@
  * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
  */
 
-/** 开发 / 预览服务器端口：避开 game-emulator-j2me-js 使用的 1648。 */
-export const DEV_PORT = 1650;
+/** 开发 / 预览服务器端口：按用户要求固定为 7859（并避开 j2me 使用的 1648）。 */
+export const DEV_PORT = 7859;
 
 /** GitHub Pages 站点路径前缀（仓库名）。 */
 export const PAGES_BASE = "/game-emulator-mrp-js/";

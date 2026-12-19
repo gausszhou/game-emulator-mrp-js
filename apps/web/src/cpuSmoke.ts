@@ -49,6 +49,16 @@ function armBytes(words: readonly number[]): Uint8Array {
 
 // ARM：mov r0, #0x37; add r0, r0, #1; bx lr
 const ARM_PROGRAM = armBytes([0xe3a0_0037, 0xe280_0001, 0xe12f_ff1e]);
+// 预算验收：两个基本块（由跳过分隔），首块 3 条指令、次块 2 条指令
+//   [mov r0,#0; add r0,r0,#0x37; b +0] ; (跳过 1 条) ; [add r0,r0,#1; bx lr]
+const BUDGET_PROGRAM = armBytes([
+  0xe3a0_0000, // mov r0, #0
+  0xe280_0037, // add r0, r0, #0x37
+  0xea00_0000, // b 到 +0x10
+  0xe1a0_0000, // 被跳过的 nop
+  0xe280_0001, // add r0, r0, #1
+  0xe12f_ff1e, // bx lr
+]);
 // Thumb：movs r0, #0x37; adds r0, #1; bx lr
 const THUMB_PROGRAM = new Uint8Array([
   0x37, 0x20, 0x01, 0x30, 0x70, 0x47,
@@ -90,11 +100,11 @@ function thumbCase(cpu: UnicornCpu): CpuSmokeCase {
 
 function budgetCase(cpu: UnicornCpu): CpuSmokeCase {
   cpu.mapMemory(CODE_BASE, CODE_SIZE, MEMORY_PERMISSION.ALL);
-  cpu.writeMemory(CODE_BASE, ARM_PROGRAM);
+  cpu.writeMemory(CODE_BASE, BUDGET_PROGRAM);
   cpu.writeRegister("lr", UNTIL);
   const first = cpu.emuStart(CODE_BASE, {
     until: UNTIL,
-    instructionBudget: 1,
+    instructionBudget: 3,
   });
   const midValue = cpu.readRegister("r0");
   const resumed = cpu.emuStart(cpu.resumeAddress(), { until: UNTIL });
@@ -108,7 +118,7 @@ function budgetCase(cpu: UnicornCpu): CpuSmokeCase {
     pass:
       first.reason === "budget" &&
       midValue === 0x37 &&
-      first.pc === CODE_BASE + 4 &&
+      first.pc === CODE_BASE + 0x10 &&
       resumed.reason === "until" &&
       actual === EXPECTED,
   };

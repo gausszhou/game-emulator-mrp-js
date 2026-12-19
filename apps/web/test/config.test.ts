@@ -18,6 +18,7 @@ describe("Web 宿主配置", () => {
     expect(DEV_PORT).toBeTypeOf("number");
     expect(DEV_PORT).toBeGreaterThan(1024);
     expect(DEV_PORT).not.toBe(1648);
+    expect(DEV_PORT).toBe(7859);
   });
 
   it("Pages 前缀与仓库名一致", () => {
