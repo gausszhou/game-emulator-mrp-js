@@ -18,7 +18,9 @@
     "vendor:check": "node scripts/fetch-unicorn-wasm.mjs --check",
     "vendor:fetch": "node scripts/fetch-unicorn-wasm.mjs",
     "inspect:mrp": "node scripts/inspect-mrp.mjs",
-    "synthetic:mrp": "node scripts/build-synthetic-mrp.mjs"
+    "synthetic:mrp": "node scripts/build-synthetic-mrp.mjs",
+    "demo:mrp": "node scripts/build-demo-mrp.mjs",
+    "build:pages": "pnpm --filter @gausszhou/mrp-web build:pages"
   },
   "devDependencies": {
     "typescript": "catalog:",
