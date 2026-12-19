@@ -1,0 +1,38 @@
+{
+  "name": "@gausszhou/mrp-core",
+  "private": true,
+  "version": "0.0.0",
+  "description": "虚拟内存与 ABI 桥接层：地址空间、跳板分发表、重入保护与模块加载",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@gausszhou/mrp-pal": "workspace:*",
+    "@gausszhou/mrp-unicorn": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

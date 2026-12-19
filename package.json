@@ -1,0 +1,23 @@
+{
+  "name": "game-emulator-mrp-js",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Mythroad Runtime Platform（MRP）模拟器（仅 Web 宿主）",
+  "type": "module",
+  "packageManager": "pnpm@10.34.3",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @gausszhou/mrp-web dev",
+    "build": "pnpm -r build",
+    "preview": "pnpm --filter @gausszhou/mrp-web preview",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

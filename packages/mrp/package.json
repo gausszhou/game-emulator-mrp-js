@@ -1,0 +1,39 @@
+{
+  "name": "@gausszhou/mrp",
+  "private": true,
+  "version": "0.0.0",
+  "description": "平台装配与对外门面：MrpSession、设备档案（逐层再导出）",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "import": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@gausszhou/mrp-core": "workspace:*",
+    "@gausszhou/mrp-pal": "workspace:*",
+    "@gausszhou/mrp-runtime": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
