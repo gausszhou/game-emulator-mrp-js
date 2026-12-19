@@ -18,6 +18,12 @@ import {
   REAL_EXT_TABLE_BASE,
   RealExtRuntime,
 } from "../src/index.ts";
+import {
+  FILE_INFO_HELPER_WORDS,
+  FILE_WRITE_HELPER_WORDS,
+  PATH_QUERY_HELPER_WORDS,
+  buildFileAccessExtension,
+} from "./fileExt.ts";
 
 const IMAGE_SIZE = 0x80;
 
@@ -302,6 +308,91 @@ describe("RealExtRuntime", () => {
       expect(update).toMatchObject({ x: 0, y: 0, width: 8, height: 16 });
       expect(update?.pixels.length).toBe(8 * 16);
       expect([...update!.pixels]).toEqual(Array(8 * 16).fill(0xf800));
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("mr_platEx(1204) 切换 / 查询工作目录，文件槽按路径写入文件系统", async () => {
+    const files = new Map<string, Uint8Array>();
+    const runtime = await RealExtRuntime.create({
+      filesystem: {
+        read: (name) => {
+          const data = files.get(name);
+          return data === undefined ? undefined : new Uint8Array(data);
+        },
+        write: (name, data) => {
+          files.set(name, new Uint8Array(data));
+          return true;
+        },
+        exists: (name) => files.has(name),
+        remove: (name) => {
+          files.delete(name);
+        },
+      },
+    });
+    try {
+      const writeImage = buildFileAccessExtension(FILE_WRITE_HELPER_WORDS);
+      runtime.loadExtension({ bytes: writeImage, length: writeImage.length }, 0);
+      const name = new TextEncoder().encode("slot1.dat\0");
+      const writeCall = runtime.callExtension(
+        { bytes: name, length: name.length - 1 },
+        1204,
+      );
+      expect(writeCall.returnValue).toBe(5);
+      expect(files.get("saves/slot1.dat")).toEqual(
+        new TextEncoder().encode("hello"),
+      );
+
+      // 越过驱动根目录的 `..` 不得落到文件系统。
+      const escapedName = new TextEncoder().encode("../../evil\0");
+      const escapedCall = runtime.callExtension(
+        { bytes: escapedName, length: escapedName.length - 1 },
+        1204,
+      );
+      expect(escapedCall.returnValue >>> 0).toBe(0xffff_ffff);
+      expect(files.has("evil")).toBe(false);
+
+      // 切到 A 盘的绝对路径应落到单独的 a/ 前缀。
+      const driveName = new TextEncoder().encode("A:/x.dat\0");
+      runtime.loadExtension({ bytes: writeImage, length: writeImage.length }, 0);
+      const driveCall = runtime.callExtension(
+        { bytes: driveName, length: driveName.length - 1 },
+        1204,
+      );
+      expect(driveCall.returnValue).toBe(5);
+      expect(files.get("a/x.dat")).toEqual(new TextEncoder().encode("hello"));
+
+      // 查询当前路径；空输入回到 C 盘根目录。
+      const queryImage = buildFileAccessExtension(PATH_QUERY_HELPER_WORDS);
+      runtime.loadExtension({ bytes: queryImage, length: queryImage.length }, 0);
+      const queryCall = runtime.callExtension(
+        { bytes: new TextEncoder().encode("Y\0"), length: 2 },
+        1204,
+      );
+      expect(queryCall.returnValue).toBe(0);
+      expect(new TextDecoder().decode(queryCall.output)).toBe("c:/saves/");
+
+      const resetCall = runtime.callExtension(
+        { bytes: new Uint8Array([0]), length: 0 },
+        1204,
+      );
+      expect(resetCall.returnValue).toBe(0);
+      const rootQuery = runtime.callExtension(
+        { bytes: new TextEncoder().encode("Y\0"), length: 2 },
+        1204,
+      );
+      expect(new TextDecoder().decode(rootQuery.output)).toBe("c:/");
+
+      // mr_fileInfo 也按当前工作目录解析（此处已在 C 盘根目录）。
+      const infoImage = buildFileAccessExtension(FILE_INFO_HELPER_WORDS);
+      runtime.loadExtension({ bytes: infoImage, length: infoImage.length }, 0);
+      const missingName = new TextEncoder().encode("missing.dat\0");
+      const missingCall = runtime.callExtension(
+        { bytes: missingName, length: missingName.length - 1 },
+        0,
+      );
+      expect(missingCall.returnValue).toBe(8);
     } finally {
       runtime.close();
     }

@@ -93,6 +93,8 @@ const REAL_SLOT_STACK_ARG_COUNT = 8;
 const REAL_RAM_FILE_BUFFER_PADDING_BYTES = 0x2000;
 const MAX_RAM_FILENAME_BYTES = 256;
 const MAX_IMAGE_BYTES = CODE_SIZE;
+const MAX_GUEST_PATH_CHARS = 1024;
+const PATH_OUTPUT_BUFFER_BYTES = 4096;
 const DATA_SLOTS = new Set<number>([
   23, 24,
   91, 92, 93, 94, 95, 96, 97, 98, 99,
@@ -266,9 +268,14 @@ export class RealExtBudgetError extends RealExtError {
 }
 
 export interface RealExtFileSystem {
+  /**
+   * 以下路径均已由运行时按当前工作目录（`mr_platEx(1204)`）解析：
+   * 以 `/` 分隔、相对包根目录、不带前导 `/`；A/B 盘分别带 `a/`、`b/` 前缀。
+   */
   readonly read?: (name: string) => Uint8Array | undefined;
   readonly write?: (name: string, bytes: Uint8Array) => boolean;
   readonly exists?: (name: string) => boolean;
+  readonly remove?: (name: string) => void;
 }
 
 export interface RealExtDeviceInfo {
@@ -468,6 +475,9 @@ export class RealExtRuntime
   #scratchSize = 0;
   #outputPointerAddress = 0;
   #outputLengthAddress = 0;
+  #pathOutputBuffer = 0;
+  #workDrive = "c";
+  #workPath = "";
 
   #mrCfunctionP: number | undefined;
   #mrHelper: number | undefined;
@@ -918,6 +928,7 @@ export class RealExtRuntime
     this.#scratchAddress = this.#malloc(this.#scratchSize);
     this.#outputPointerAddress = this.#malloc(4);
     this.#outputLengthAddress = this.#malloc(4);
+    this.#pathOutputBuffer = this.#malloc(PATH_OUTPUT_BUFFER_BYTES);
     this.#registerDefaultHandlers();
     this.#installTable();
     this.#installHooks();
@@ -2525,6 +2536,90 @@ export class RealExtRuntime
     return 0;
   }
 
+  /** 把 guest 风格的工作目录与文件名解析为文件系统路径（不带前导 `/`）。 */
+  #resolveFilePath(rawName: string): string | undefined {
+    if (rawName.length === 0) return undefined;
+    const slashed = rawName.replace(/\\/g, "/");
+    let drive: string;
+    let relative: string;
+    let absolute = false;
+    if (/^[A-Za-z]:/.test(slashed)) {
+      drive = slashed[0]!.toLowerCase();
+      relative = slashed.slice(2).replace(/^\/+/, "");
+      absolute = true;
+    } else if (slashed.startsWith("/")) {
+      drive = this.#workDrive;
+      relative = slashed.replace(/^\/+/, "");
+      absolute = true;
+    } else {
+      drive = this.#workDrive;
+      relative = slashed;
+    }
+    const combined = !absolute && this.#workPath.length > 0
+      ? `${this.#workPath}/${relative}`
+      : relative;
+    const normalized = this.#normalizeGuestPath(combined);
+    if (normalized === undefined || normalized.length === 0) return undefined;
+    const prefix =
+      drive === "a" || drive === "b" || drive === "x" ? `${drive}/` : "";
+    return `${prefix}${normalized}`;
+  }
+
+  #normalizeGuestPath(path: string): string | undefined {
+    if (path.length > MAX_GUEST_PATH_CHARS || path.includes("\0")) return undefined;
+    const segments: string[] = [];
+    for (const segment of path.replace(/\\/g, "/").split("/")) {
+      if (segment === "" || segment === ".") continue;
+      if (segment === "..") {
+        if (segments.length === 0) return undefined;
+        segments.pop();
+        continue;
+      }
+      segments.push(segment);
+    }
+    return segments.join("/");
+  }
+
+  #guestWorkPath(): string {
+    return this.#workPath.length > 0
+      ? `${this.#workDrive}:/${this.#workPath}/`
+      : `${this.#workDrive}:/`;
+  }
+
+  /**
+   * 处理 `mr_platEx(1204)` 的路径切换：参考固件中 `Y` 查询当前路径，
+   * `Z` 回到初始根目录，`X` 进入隐藏盘，`A:/`、`B:/`、`C:/` 切换盘符与目录；
+   * 空串等价于回到 C 盘根目录。
+   */
+  #changeGuestPath(input: string): boolean {
+    if (input.length > MAX_GUEST_PATH_CHARS) return false;
+    if (input.length === 0) {
+      this.#workDrive = "c";
+      this.#workPath = "";
+      return true;
+    }
+    const drive = input[0]!.toLowerCase();
+    if (drive === "z") {
+      this.#workDrive = "c";
+      this.#workPath = "";
+      return true;
+    }
+    if (drive === "x") {
+      this.#workDrive = "x";
+      this.#workPath = "";
+      return true;
+    }
+    if (drive !== "a" && drive !== "b" && drive !== "c") return false;
+    let rest = input.slice(1);
+    if (rest.startsWith(":")) rest = rest.slice(1);
+    rest = rest.replace(/^\/+/, "");
+    const normalized = this.#normalizeGuestPath(rest);
+    if (normalized === undefined) return false;
+    this.#workDrive = drive;
+    this.#workPath = normalized;
+    return true;
+  }
+
   #platEx(context: RealSlotContext): number {
     const code = context.arg(0) | 0;
     const outputPointerAddress = context.arg(3);
@@ -2538,11 +2633,29 @@ export class RealExtRuntime
       }
       return 0;
     }
+    if (code === 1204) {
+      const inputAddress = context.arg(1);
+      if (inputAddress === 0) return -1;
+      const input = this.readCString(inputAddress);
+      if (input.length > 0 && input[0]!.toLowerCase() === "y") {
+        if (outputPointerAddress === 0 || outputLengthAddress === 0) return -1;
+        const path = this.#guestWorkPath();
+        const bytes = luaStringToBytes(path);
+        if (bytes.length + 1 > PATH_OUTPUT_BUFFER_BYTES) return -1;
+        this.cpu.writeMemory(this.#pathOutputBuffer, bytes);
+        this.cpu.writeMemory((this.#pathOutputBuffer + bytes.length) >>> 0, new Uint8Array(1));
+        this.writeU32(outputPointerAddress, this.#pathOutputBuffer);
+        this.writeU32(outputLengthAddress, bytes.length);
+        return 0;
+      }
+      return this.#changeGuestPath(input) ? 0 : 1;
+    }
     return 0;
   }
 
   #fileOpen(context: RealSlotContext): number {
-    const name = this.readCString(context.arg(0));
+    const name = this.#resolveFilePath(this.readCString(context.arg(0)));
+    if (name === undefined) return 0;
     const mode = context.arg(1) >>> 0;
     const writable = (mode & 2) !== 0 || (mode & 4) !== 0;
     const create = (mode & 8) !== 0 || (mode & 16) !== 0;
@@ -2552,6 +2665,7 @@ export class RealExtRuntime
       if (!create) return 0;
       data = new Uint8Array(0);
     }
+    if (recreate) this.#storeFileData(name, data);
     const handle = this.#nextFileHandle;
     this.#nextFileHandle = (handle + 1) || 1;
     this.#fileHandles.set(handle, {
@@ -2572,8 +2686,8 @@ export class RealExtRuntime
   }
 
   #fileInfo(context: RealSlotContext): number {
-    const name = this.readCString(context.arg(0));
-    return this.#fileExists(name) ? 1 : 8;
+    const name = this.#resolveFilePath(this.readCString(context.arg(0)));
+    return name !== undefined && this.#fileExists(name) ? 1 : 8;
   }
 
   #fileRead(context: RealSlotContext): number {
@@ -2627,23 +2741,27 @@ export class RealExtRuntime
   }
 
   #fileGetLen(context: RealSlotContext): number {
-    const name = this.readCString(context.arg(0));
-    return this.#readFileData(name)?.length ?? 0;
+    const name = this.#resolveFilePath(this.readCString(context.arg(0)));
+    return name === undefined ? 0 : this.#readFileData(name)?.length ?? 0;
   }
 
   #fileRemove(context: RealSlotContext): number {
-    const name = this.readCString(context.arg(0));
+    const name = this.#resolveFilePath(this.readCString(context.arg(0)));
+    if (name === undefined) return -1;
     this.#fileCache.delete(name);
+    this.#filesystem.remove?.(name);
     return 0;
   }
 
   #fileRename(context: RealSlotContext): number {
-    const oldName = this.readCString(context.arg(0));
-    const newName = this.readCString(context.arg(1));
+    const oldName = this.#resolveFilePath(this.readCString(context.arg(0)));
+    const newName = this.#resolveFilePath(this.readCString(context.arg(1)));
+    if (oldName === undefined || newName === undefined) return -1;
     const data = this.#readFileData(oldName);
     if (data === undefined) return -1;
     this.#storeFileData(newName, data);
     this.#fileCache.delete(oldName);
+    this.#filesystem.remove?.(oldName);
     return 0;
   }
 
