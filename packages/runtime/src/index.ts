@@ -13,3 +13,5 @@ export * from "./heap.ts";
 export * from "./framebuffer.ts";
 export * from "./timers.ts";
 export * from "./font.ts";
+export * from "./ringBuffer.ts";
+export * from "./audio.ts";
