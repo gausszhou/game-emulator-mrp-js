@@ -16,7 +16,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "vendor:check": "node scripts/fetch-unicorn-wasm.mjs --check",
-    "vendor:fetch": "node scripts/fetch-unicorn-wasm.mjs"
+    "vendor:fetch": "node scripts/fetch-unicorn-wasm.mjs",
+    "inspect:mrp": "node scripts/inspect-mrp.mjs",
+    "synthetic:mrp": "node scripts/build-synthetic-mrp.mjs"
   },
   "devDependencies": {
     "typescript": "catalog:",
