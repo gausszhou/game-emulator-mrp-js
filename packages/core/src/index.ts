@@ -42,5 +42,6 @@ export type {
 } from "@gausszhou/mrp-unicorn";
 
 export * from "./abi.ts";
+export * from "./bridge.ts";
 export * from "./diagnostics.ts";
 export * from "./memory.ts";
