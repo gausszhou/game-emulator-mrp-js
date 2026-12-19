@@ -10,3 +10,4 @@
  */
 
 export * from "./heap.ts";
+export * from "./framebuffer.ts";
