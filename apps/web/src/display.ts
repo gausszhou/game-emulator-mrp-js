@@ -221,11 +221,19 @@ export class CanvasPresenter {
 
   /** 应用布局：设置 Canvas 后备像素尺寸与 CSS 显示尺寸。 */
   applyLayout(layout: CanvasLayout): void {
+    const cssWidth = `${layout.cssWidth}px`;
+    const cssHeight = `${layout.cssHeight}px`;
+    const unchanged =
+      this.canvas.width === layout.canvasWidth &&
+      this.canvas.height === layout.canvasHeight &&
+      this.canvas.style.width === cssWidth &&
+      this.canvas.style.height === cssHeight;
     this.#lastLayout = layout;
+    if (unchanged) return;
     this.canvas.width = layout.canvasWidth;
     this.canvas.height = layout.canvasHeight;
-    this.canvas.style.width = `${layout.cssWidth}px`;
-    this.canvas.style.height = `${layout.cssHeight}px`;
+    this.canvas.style.width = cssWidth;
+    this.canvas.style.height = cssHeight;
     // 修改 canvas.width / height 会重置上下文状态；下一帧 present 会重新取上下文。
     this.#visibleContext = undefined;
   }
@@ -236,12 +244,28 @@ export class CanvasPresenter {
    * 给出 `layout` 时先应用布局（应在窗口尺寸 / 缩放 / dpr 变化时调用）。
    */
   present(framebuffer: VgaFrameBuffer, layout?: CanvasLayout): void {
+    this.presentRgba(
+      framebuffer.toRgba(),
+      framebuffer.width,
+      framebuffer.height,
+      layout,
+    );
+  }
+
+  /**
+   * 直接呈现 RGBA 像素（Worker / 本地客户端传来的帧数据，无需持有帧缓冲对象）。
+   */
+  presentRgba(
+    rgba: Uint8ClampedArray,
+    width: number,
+    height: number,
+    layout?: CanvasLayout,
+  ): void {
     if (layout !== undefined) this.applyLayout(layout);
-    const source = this.#ensureSource(framebuffer.width, framebuffer.height);
+    const source = this.#ensureSource(width, height);
     const sourceContext = this.#sourceContext!;
-    const rgba = framebuffer.toRgba();
     sourceContext.putImageData(
-      this.#createImageData(rgba, framebuffer.width, framebuffer.height),
+      this.#createImageData(rgba, width, height),
       0,
       0,
     );

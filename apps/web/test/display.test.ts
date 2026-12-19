@@ -167,6 +167,8 @@ describe("CanvasPresenter 呈现与截图", () => {
       createImageData: (rgba, width, height) =>
         ({ data: rgba, width, height }) as ImageData,
     });
-    expect(() => presenter.present({} as never)).toThrow(/离屏/);
+    expect(() =>
+      presenter.presentRgba(new Uint8ClampedArray(4 * 3 * 4), 4, 3),
+    ).toThrow(/离屏/);
   });
 });
