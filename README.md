@@ -25,7 +25,9 @@
 > 运行时（含 `$` ram 文件同步 gzip、MD5、定时器与文件 / 内存 / 字符串基础槽）、
 > `MrpSession` 的 Lua 路径以及真实图形 / 输入槽、真实显存到 Web 帧缓冲的桥接与浏览器
 > 字形提供者已接入（[ADR-0013](./docs/adr/0013-real-ext-abi-runtime.md)、
-> [ADR-0014](./docs/adr/0014-real-ext-graphics-input-bridge.md)）：`pnpm e2e:real` 可启动
+> [ADR-0014](./docs/adr/0014-real-ext-graphics-input-bridge.md)）；真实文件槽按
+> `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 存档写入与跨 VFS 读取已有小范围
+> 验证（[ADR-0015](./docs/adr/0015-real-ext-paths-and-vfs-saves.md)）。`pnpm e2e:real` 可启动
 > PvZ `start.mr`、显示真实画面并响应软键 / 指针输入；追加 `--press 112 --post-frames 360`
 > 可复现“提示确认 → 加载 → 主菜单”的交互与真实脏帧输出。音频 / 网络槽、内部表 Lua C API
 > 与证书校验等仍未补齐；阶段 8 保持部分完成，验收缺口见 [ROADMAP.md](./ROADMAP.md) 与

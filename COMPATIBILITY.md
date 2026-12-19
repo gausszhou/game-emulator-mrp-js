@@ -11,10 +11,10 @@
 | 合成 `.mrp`（`main.bin` ARM 主程序） | ✅ 可运行 | `test/fixtures/synthetic.mrp`、`apps/web/public/samples/hello.mrp`、`test/fixtures/bench.mrp` |
 | Web 宿主 / Worker / Canvas / 输入 / 样本库 / 音频 / 网络 | ✅ 可用 | 阶段 6–7 实现；浏览器无头实测通过 |
 | `.mrp` 包结构解析（MRPG 头、CRC、条目表、gzip） | ✅ 可用 | 真实样本 `helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp` 均可解析并列出条目 |
-| 真实商业 MRP 应用启动（`start.mr`） | ⚠️ 部分 | 已实现 Lua 5.0 VM / 固件 API、真实 `.ext` 150 槽 ABI、真实图形 / 输入槽与 Web 显存 / 输入桥接（ADR-0012 / ADR-0013 / ADR-0014）；PvZ 可启动、显示启动图 / `OURPALM` / 植物大战僵尸主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 输出真实脏帧；音频 / 网络、存档读写与完整玩法仍未验证 |
-| 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 真实 150 槽 ABI 已可加载 / 执行 `mrc_loader.ext` 与 `cfunction.ext`，并由 cfunction 内部加载 `game.ext`；基础内存 / 字符串 / 文件 / 定时器 / MD5、`$` ram 文件同步 gzip、图形 / 输入槽 29 / 30 / 118–124 / 128 / 129 可用；音频 / 网络槽、槽 147 / 148、Lua C API 内部表项与证书校验未补齐 |
-| 真实 HLE API 覆盖 | ⚠️ 部分 | 合成路径 33 个 HLE API；真实路径按 150 槽 ABI 实现基础槽与图形 / 输入槽；音频 / 网络与部分图形扩展槽仍为占位；追踪器可记录真实槽号并映射已登记名称 |
-| 真实输入键码 / 存档路径 / 资源格式（BMP/MID 等） | ⚠️ 部分 | 真实输入已按 Mythroad `mr_c_event_st` 映射（软键 / 方向 / OK / 指针，PvZ 主菜单已响应）；BMP 等资源仍以原始字节读取，由游戏自行解码；存档写入 / 读取未做完整验证；真实字体可由 Web `OffscreenCanvas` 提供者或包内 `system/gb16.uc2` 提供，Node 无提供者且无字库时文字为空 |
+| 真实商业 MRP 应用启动（`start.mr`） | ⚠️ 部分 | 已实现 Lua 5.0 VM / 固件 API、真实 `.ext` 150 槽 ABI、真实图形 / 输入槽与 Web 显存 / 输入桥接（ADR-0012 / ADR-0013 / ADR-0014）；PvZ 可启动、显示启动图 / `OURPALM` / 植物大战僵尸主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 输出真实脏帧；文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档可写入并在新会话中读到（ADR-0015）；音频 / 网络与完整玩法仍未验证，Web 宿主尚未注入持久化 `SandboxStorage` |
+| 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 真实 150 槽 ABI 已可加载 / 执行 `mrc_loader.ext` 与 `cfunction.ext`，并由 cfunction 内部加载 `game.ext`；基础内存 / 字符串 / 文件 / 定时器 / MD5、`$` ram 文件同步 gzip、图形 / 输入槽 29 / 30 / 118–124 / 128 / 129 可用；文件槽按工作目录解析并共享会话 VFS（ADR-0015）；音频 / 网络槽、槽 147 / 148、Lua C API 内部表项与证书校验未补齐 |
+| 真实 HLE API 覆盖 | ⚠️ 部分 | 合成路径 33 个 HLE API；真实路径按 150 槽 ABI 实现基础槽与图形 / 输入槽；`mr_platEx(1204)` 已实现路径切换 / 查询，文件槽接入会话 VFS；音频 / 网络与部分图形扩展槽仍为占位；追踪器可记录真实槽号并映射已登记名称 |
+| 真实输入键码 / 存档路径 / 资源格式（BMP/MID 等） | ⚠️ 部分 | 真实输入已按 Mythroad `mr_c_event_st` 映射（软键 / 方向 / OK / 指针，PvZ 主菜单已响应）；BMP 等资源仍以原始字节读取，由游戏自行解码；PvZ 存档文件名 / 槽位元数据读写已小范围验证，完整读档进入关卡与跨 Web 刷新持久化未验证；真实字体可由 Web `OffscreenCanvas` 提供者或包内 `system/gb16.uc2` 提供，Node 无提供者且无字库时文字为空 |
 
 ## 2. 真实样本追踪记录（本地 `.tmp/`，不提交）
 
@@ -69,8 +69,18 @@
 - 加载期间 cfunction 还会打印 `Mem-S: WARNING:no memory,need[...]`。这是它用
   `mr_malloc` 建立的约 600 KiB 内部控制内存池耗尽后的告警；宿主 8 MiB 堆当时仍有约
   6.8 MiB 空闲，主菜单仍能加载。该告警目前不阻塞主流程，后续需要与真实设备日志对照；
-- 真实扩展还调用 `mr_platEx(1204)`（切换路径）与 `mr_plat(1106)`，目前按无副作用返回；
-  后续若出现路径 / 存储相关问题需要优先补齐。
+- 真实扩展使用 `mr_platEx(1204)` 查询 / 切换路径：启动与打开存档界面时调用
+  `mr_platEx(1204, "Y")` 取当前路径，再以空串回到 C 盘根目录；文件槽以
+  `gzwdzjs.mrp`（包内只读条目）和 `gzwdzjs\植物大战僵尸.sav` 等相对路径打开文件。
+  `mr_plat(1106)` 只在启动阶段调用一次，`cfunction.ext` 对该调用的返回值未使用
+  （短信中心能力探测），当前无副作用返回不阻塞主流程（ADR-0015）。
+- 存档小范围验证（[ADR-0015](./docs/adr/0015-real-ext-paths-and-vfs-saves.md)）：
+  主菜单按 F1 打开三槽存档界面时，空存档的 `mr_fileInfo` 返回 8；按 F1 保存会在
+  `gzwdzjs/植物大战僵尸.sav` 写入 300 字节（`mr_open` mode=12，`mr_write` 每 4 字节
+  一次）。同一份 VFS 重建后，新会话的存档界面 `mr_fileInfo` 返回 1，且会用
+  `mr_open(mode=1)` / `mr_seek` / `mr_read` 读取三个槽位的元数据。保存 / 读取过程中
+  `Mem-S` 告警仍会反复出现，但没有阻止 300 字节写入和后续读取；完整读档进入关卡与
+  Web 刷新后的持久化仍未验证。
 
 ### Lua / 固件层本地进展（ADR-0012）
 
@@ -91,10 +101,15 @@
   `_mr_c_internal_table` 数据项、MD5 113–115、`_mr_readFile` 的 `$` ram 文件与同步
   gzip、定时器、基础内存 / 字符串 / 文件槽；`MrpSession` 已接入 Lua 路径
   （`packages/mrp/src/lua/sessionBackend.ts`，ADR-0013）；
+- 真实文件槽已按 `mr_platEx(1204)` 的工作目录解析，并通过 `LuaSessionBackend` 的
+  共享适配器接入会话 VFS：读优先 VFS、回退包内只读条目，写 / 删除走 VFS 并可经
+  `SandboxStorage` 写穿；PvZ 的 300 字节存档可写入并在重建的 VFS 中被读到
+  （[ADR-0015](./docs/adr/0015-real-ext-paths-and-vfs-saves.md)）。Web 宿主尚未注入
+  持久化 `SandboxStorage`，刷新页面后仍会丢档；
 - 仍缺：真实音频 / 网络槽、槽 147 / 148（`mr_transbitmapDraw` / `mr_drawRegion`）、
-  内部表 Lua C API 函数项、真实证书校验；`_strCom(500–502)` 等扩展 API 也仍未补齐。
-  `pnpm e2e:real` 现已能验证启动、真实画面、软键输入与脏帧，但不覆盖音频 / 网络与
-  完整存档写入。
+  内部表 Lua C API 函数项、真实证书校验与 `mr_plat(1106)` 语义；`_strCom(500–502)`
+  等扩展 API 也仍未补齐。`pnpm e2e:real` 现已能验证启动、真实画面、软键输入与脏帧，
+  但不覆盖音频 / 网络与完整读档流程。
 
 > 真实 MRP 现已越过 `UNSUPPORTED_START_MR`，并能启动、显示真实主菜单、响应软键 /
 > 指针输入；阶段 8 的最低“真实样本进入可交互画面”验收已出现可复现证据。音频 / 网络、
@@ -192,6 +207,8 @@ done
    已接入 `MrpSession`（ADR-0012 / ADR-0013），真实图形 / 输入槽与 Web 显存 / 输入桥接
    也已接入（ADR-0014）；PvZ 可显示主菜单并响应软键 / 指针输入。真实音频 / 网络槽、
    槽 147 / 148、内部表 Lua C API 函数项与证书校验仍未实现；存档读写与完整玩法未验证。
+   文件槽路径与存档写入已接入会话 VFS（ADR-0015），PvZ 存档可跨同一份 VFS 读取，
+   但完整读档进入关卡与 Web 刷新后的持久化仍未验证。
 2. **真实 `.ext` 重定位与上下文**：真实 150 槽 ABI 已按 `MRPGCMAP` + 入口 `+8` 执行
    并可由 host → guest 调用；但 ELF 头部 / 符号重定位、`cfunction.ext` 的证书校验
    与实际固件字段仍需按真实样本继续核对，合成 v1 `.ext` 约定保持不变。
@@ -209,13 +226,15 @@ done
 - ✅ P0 黑盒追踪器：已实现、常驻会话、CLI + 诊断集成、合成测试；
 - ⚠️ P1 典型样本验证：合成样本启动 / 渲染 / 输入 / 异常退出已覆盖；真实 PvZ 样本
   已经由 Lua + 真实 `.ext` ABI 启动、显示启动图 / 主菜单并响应软键 / 指针输入
-  （`e2e:real --press 112 --post-frames 360` 有真实脏帧与扩展调用增长）；音频 / 网络、
-  存档读写与完整玩法尚未验证，因此该项保持进行中；
+  （`e2e:real --press 112 --post-frames 360` 有真实脏帧与扩展调用增长）；真实文件槽
+  按工作目录解析并接入会话 VFS，PvZ 存档写入与跨 VFS 读取已有小范围验证
+  （ADR-0015）；音频 / 网络、完整读档与完整玩法尚未验证，因此该项保持进行中；
 - ✅ P1 `COMPATIBILITY.md`：本文件；
 - ✅ P1 性能基线：`scripts/profile-mrp.mjs` + 上述可复现数据 + 浏览器 FPS；
 - ✅ P2 热点优化：显存回写复用缓冲（flush 均值降低约 42%）。
 
 **结论**：阶段 8 的最低“真实样本进入可交互画面”验收已有可复现证据（PvZ 可显示真实
 主菜单并响应输入），真实 `.ext` ABI、Lua 路径会话接入、真实图形 / 输入槽与 Web 显存 /
-输入桥接均已落地；音频 / 网络、存档读写、内部表 Lua C API、证书校验与完整玩法仍需
-继续，因此阶段 8 整体保持部分完成，未将路线图阶段 8 标记为完成。
+输入桥接、文件槽路径语义与会话 VFS 存档写入均已落地（ADR-0015）；音频 / 网络、完整
+读档流程、内部表 Lua C API、证书校验与完整玩法仍需继续，因此阶段 8 整体保持部分完成，
+未将路线图阶段 8 标记为完成。

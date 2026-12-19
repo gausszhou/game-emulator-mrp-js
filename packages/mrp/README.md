@@ -64,7 +64,8 @@ Lua / 真实 ABI 路径沿用相同的生命周期与帧计数。`step()` 轮询
 扩展；真实图形槽写入 `FRAMEBUFFER_START` 后，`step()` / `start()` 会把脏区镜像到会话
 `runtime.framebuffer`，因此 `frame.dirtyRegion` 与 Web / Worker 帧像素现在来自真实显存。
 音频 / 网络槽与 `_mr_c_internal_table` 的 Lua C API 仍待补；合成 runtime 目前作为真实
-显存的呈现镜像保留。
+显存的呈现镜像保留。传入带 `SandboxStorage` 的 `vfs` 时，真实文件槽与 Lua 文件库
+共用它并写穿持久化，因此存档可跨会话保留；省略时使用仅本次会话有效的内存 VFS。
 
 ## 输入事件映射
 
@@ -123,10 +124,14 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
   定时器、MD5（113–115）与 `_mr_readFile` 的 `$` ram 文件路径；`syncGzip.ts` 提供
   Guest 同步调用内的纯 TS gzip / deflate 解码，`md5.ts` 使用 88 字节 `md5_state_t`；
   图形槽 29 / 30 / 118–124 / 128 / 129 与真实显存脏区、输入事件派发已实现；
+  文件槽按当前工作目录（`mr_platEx(1204)` 的 `Y` / `Z` / `X` / `A` / `B` / `C`）
+  解析为相对 VFS 路径，`..` 不得逃出盘根；
 - `MrpSession` 在存在 `start.mr` 且无 `main.bin` / `main.ext` 时创建
   `LuaSessionBackend`，装配 Lua VM、`MythroadFirmware` 与 `RealExtRuntime`，并共享
-  生命周期 / 预算 / 故障 / 退出 / 诊断语义；`pnpm e2e:real` 可启动 PvZ `start.mr`
-  并步进 120 帧；
+  生命周期 / 预算 / 故障 / 退出 / 诊断语义；真实文件槽与 Lua 文件库共用会话
+  `VirtualFileSystem`（读优先 VFS、回退只读包内条目，写 / 删除可经 `SandboxStorage`
+  写穿），配置持久化存储即可跨会话保留存档（[ADR-0015](../../docs/adr/0015-real-ext-paths-and-vfs-saves.md)）；
+  `pnpm e2e:real` 可启动 PvZ `start.mr` 并步进 120 帧；
 - 兼容注意：ram 文件解压缓冲区预留尾部 padding；仅 `$` ram 文件路径把返回指针写到
   `filelen+4`；真实 `mr_free` 对缓冲区内部指针的释放采取忽略策略。这些措施不影响
   合成 `AbiBridge`；详见 ADR-0013；

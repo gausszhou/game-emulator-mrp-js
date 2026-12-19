@@ -18,6 +18,7 @@
 | [ADR-0012](./0012-mythroad-lua50-runtime.md) | Mythroad Lua 5.0 字节码运行时、整数语义、安全预算与真实 ABI 隔离 | 接受 |
 | [ADR-0013](./0013-real-ext-abi-runtime.md) | 真实 `.ext` 150 槽 ABI 运行时、同步 ram 文件 / gzip、Lua 会话接入与兼容边界 | 接受 |
 | [ADR-0014](./0014-real-ext-graphics-input-bridge.md) | 真实 `.ext` 图形 / 输入槽接入、真实显存到 Web 帧缓冲的桥接与浏览器字形提供者 | 接受 |
+| [ADR-0015](./0015-real-ext-paths-and-vfs-saves.md) | 真实 `.ext` 路径语义、会话 VFS 与存档持久化 | 接受 |
 
 ## 写作约定
 
