@@ -86,6 +86,7 @@ describe("formatDiagnosticsReport", () => {
           rxAvailable: 5,
           txAvailable: 1,
           rxDroppedBytes: 0,
+          lastError: 0,
         },
       ],
       snapshot,
@@ -121,7 +122,7 @@ describe("formatDiagnosticsReport", () => {
     expect(text).toContain("#2 mrc_malloc(0x00000020) error=boom");
     expect(text).toContain("#3 mr_eventRegister() -> (void)");
     expect(text).toContain("ptr=0x00600008 size=32 block=0x00600000 total=40");
-    expect(text).toContain("#1 type=1 state=2 remote=0xc0a80101:80 rx=5 tx=1");
+    expect(text).toContain("#1 type=1 state=2 remote=0xc0a80101:80 rx=5 tx=1 err=0");
   });
 
   it("无故障 / 无调用 / 无泄漏 / 无 Socket 时输出占位", () => {

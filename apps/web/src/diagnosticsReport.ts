@@ -106,7 +106,7 @@ export function formatDiagnosticsReport(diagnostics: SessionDiagnostics): string
   } else {
     for (const socket of diagnostics.sockets) {
       lines.push(
-        `#${socket.id} type=${socket.type} state=${socket.state} remote=${hex(socket.remoteIp)}:${socket.remotePort} rx=${socket.rxAvailable} tx=${socket.txAvailable}`,
+        `#${socket.id} type=${socket.type} state=${socket.state} remote=${hex(socket.remoteIp)}:${socket.remotePort} rx=${socket.rxAvailable} tx=${socket.txAvailable} err=${socket.lastError}`,
       );
     }
   }

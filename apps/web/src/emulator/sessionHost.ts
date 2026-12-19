@@ -13,8 +13,10 @@
 import {
   MrpSession,
   type MrpFrameResult,
+  type NetworkDriver,
   type MrpSessionOptions,
 } from "@gausszhou/mrp";
+import { BrowserNetworkDriver } from "./networkDriver.ts";
 import type {
   EmulatorCommand,
   EmulatorResponse,
@@ -36,6 +38,8 @@ export interface SessionWorkerHostOptions {
   readonly createSession?: (
     options: MrpSessionOptions,
   ) => Promise<MrpSession>;
+  /** 测试 / 扩展可注入网络驱动工厂；默认浏览器 WebSocket 驱动。 */
+  readonly createNetworkDriver?: () => NetworkDriver;
 }
 
 function pixelsOf(session: MrpSession): PixelsPayload {
@@ -69,6 +73,7 @@ function frameInfoOf(session: MrpSession, includePixels: boolean): FrameInfo {
     timersFired: 0,
     inputsHandled: 0,
     queuedEvents: 0,
+    networkEvents: 0,
     audioBytes: 0,
     budgetExceeded: session.fault?.kind === "budget",
     state: session.state,
@@ -82,12 +87,15 @@ export class SessionWorkerHost {
   readonly #createSession: (
     options: MrpSessionOptions,
   ) => Promise<MrpSession>;
+  readonly #createNetworkDriver: () => NetworkDriver;
   #session: MrpSession | undefined;
   #disposed = false;
 
   constructor(options: SessionWorkerHostOptions) {
     this.#post = options.post;
     this.#createSession = options.createSession ?? MrpSession.create;
+    this.#createNetworkDriver =
+      options.createNetworkDriver ?? (() => new BrowserNetworkDriver());
   }
 
   get hasSession(): boolean {
@@ -194,6 +202,7 @@ export class SessionWorkerHost {
         : {}),
       ...(options?.width !== undefined ? { width: options.width } : {}),
       ...(options?.height !== undefined ? { height: options.height } : {}),
+      networkDriver: this.#createNetworkDriver(),
     });
     this.#session = session;
     const info: LoadedInfo = {
@@ -239,6 +248,7 @@ export class SessionWorkerHost {
       timersFired: frame.timers.length,
       inputsHandled: frame.inputs.length,
       queuedEvents: frame.queuedEvents.length,
+      networkEvents: frame.networkEvents.length,
       audioBytes: frame.audioBytes,
       budgetExceeded: frame.budgetExceeded,
       state: this.#requireSession().state,

@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import type { NetworkDriver, NetworkHost } from "@gausszhou/mrp";
 import type {
   EmulatorCommand,
   EmulatorResponse,
@@ -132,6 +133,32 @@ describe("LocalEmulatorClient（本地直连会话）", () => {
 });
 
 describe("SessionWorkerHost 协议", () => {
+  it("加载会话时创建并绑定注入的网络驱动", async () => {
+    let boundHost: NetworkHost | undefined;
+    const driver: NetworkDriver = {
+      connect() {},
+      send() {},
+      close() {},
+      bind(host) {
+        boundHost = host;
+      },
+    };
+    const messages: EmulatorResponse[] = [];
+    const host = new SessionWorkerHost({
+      post: (message) => messages.push(message),
+      createNetworkDriver: () => driver,
+    });
+    await host.handleMessage({
+      type: "load",
+      requestId: 1,
+      bytes: new Uint8Array(demoBytes).buffer,
+      options: { frameInstructionBudget: 200_000 },
+    });
+    expect(messages.at(-1)).toMatchObject({ type: "loaded", requestId: 1 });
+    expect(boundHost).toBeDefined();
+    host.dispose();
+  });
+
   it("按 load → start → step → input → diagnostics → dispose 输出消息与转移像素", async () => {
     const messages: EmulatorResponse[] = [];
     const transfers: Array<readonly ArrayBuffer[] | undefined> = [];

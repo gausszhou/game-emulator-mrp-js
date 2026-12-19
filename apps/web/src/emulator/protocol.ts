@@ -58,6 +58,7 @@ export interface FrameInfo {
   readonly timersFired: number;
   readonly inputsHandled: number;
   readonly queuedEvents: number;
+  readonly networkEvents: number;
   readonly audioBytes: number;
   readonly dirtyRegion?: DirtyRegion;
   readonly budgetExceeded: boolean;

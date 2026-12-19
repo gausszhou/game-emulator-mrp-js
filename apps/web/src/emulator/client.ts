@@ -89,6 +89,7 @@ function frameInfoOf(
     timersFired: frame.timers.length,
     inputsHandled: frame.inputs.length,
     queuedEvents: frame.queuedEvents.length,
+    networkEvents: frame.networkEvents.length,
     audioBytes: frame.audioBytes,
     ...(frame.dirtyRegion !== undefined
       ? { dirtyRegion: frame.dirtyRegion }
@@ -228,6 +229,7 @@ export class LocalEmulatorClient implements EmulatorClient {
       timersFired: 0,
       inputsHandled: 0,
       queuedEvents: 0,
+      networkEvents: 0,
       audioBytes: 0,
       budgetExceeded: session.fault?.kind === "budget",
       state: session.state,
