@@ -9,4 +9,4 @@
  * 保持 DOM-free，可在 Node 中测试。
  */
 
-export {};
+export * from "./heap.ts";
