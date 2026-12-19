@@ -52,13 +52,14 @@
 
 ### 2.2 覆盖优先级建议
 
-1. **真实 MRP 主程序运行层（最高优先）**：真实商业样本的 `start.mr` 是 Mythroad
-   Lua 字节码、`cfunction.ext` 是 `MRPGCMAP` + ARM 扩展（见
-   [COMPATIBILITY.md](../COMPATIBILITY.md) 与 ADR-0009）。在补齐 Lua VM / 固件
-   运行层之前，新增 HLE API 无法被真实应用触发；应先完成：
-   - `start.mr` 解析与 Lua 字节码解释器 / 固件调用桥；
-   - `cfunction.ext` 的真实 CMAP 符号 / 重定位与导出表约定；
-   - 利用 `ApiTracer` 的未注册跳板记录与 `recentCalls` 补齐真实固件函数指针表；
+1. **真实 MRP 主程序运行层的剩余缺口（最高优先）**：真实商业样本的 `start.mr` 是
+   Mythroad Lua 字节码、`cfunction.ext` 是 `MRPGCMAP` + ARM 扩展（见
+   [COMPATIBILITY.md](../COMPATIBILITY.md) 与 ADR-0009）。Lua VM / 固件层、真实
+   150 槽 ABI、图形 / 输入槽与 Web 显存 / 输入桥接已经接入（ADR-0012 / 0013 /
+   0014）；下一步应补齐：
+   - 真实音频 / 网络槽与真实资源（BMP / MID 等）的语义对齐；
+   - `_mr_c_internal_table` 的 Lua C API 函数项、证书校验与完整存档读写；
+   - 继续利用 `ApiTracer` 的未注册跳板记录与 `recentCalls` 补齐真实固件函数指针表；
 2. **真实资源解码**：`bmp` / `bmp256` / `mid` 等资源目前按原始字节存入 VFS；需要
    宿主或 HLE 层解码与字体 / 音频语义对齐；
 3. **文件系统与持久化**：VFS 已有内存 / `SandboxStorage` 端口；可把 OPFS /

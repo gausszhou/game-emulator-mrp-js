@@ -11,6 +11,7 @@
 
 import type { EmulatorCommand } from "./protocol.ts";
 import { SessionWorkerHost } from "./sessionHost.ts";
+import { createCanvasGlyphProvider } from "./glyphProvider.ts";
 
 interface WorkerScopeLike {
   postMessage(message: unknown, transfer?: Transferable[]): void;
@@ -27,6 +28,7 @@ const host = new SessionWorkerHost({
         : undefined,
     );
   },
+  glyphProvider: createCanvasGlyphProvider(),
 });
 scope.onmessage = (event) => {
   void host.handleMessage(event.data as EmulatorCommand);

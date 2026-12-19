@@ -11,6 +11,55 @@ import { MrpSession } from "../src/index.ts";
 import { encodeABC, encodeABx, encodeLuaChunk } from "./lua/chunkBuilder.ts";
 import { buildSyntheticPackage } from "./pkg.ts";
 
+const DRAW_EXT_IMAGE_SIZE = 0x80;
+
+/** 在镜像 +8 调用 `_mr_c_function_new(helper, 20)`；helper 位于镜像 +0x40。 */
+const DRAW_LOAD_ENTRY_WORDS = [
+  0xe92d_4010, // push {r4, lr}
+  0xe28f_002c, // add r0, pc, #0x2c -> image+0x40
+  0xe24f_1018, // sub r1, pc, #0x18 -> image+0
+  0xe591_1000, // ldr r1, [r1]
+  0xe591_2064, // ldr r2, [r1, #100] ; table[25]
+  0xe3a0_1014, // mov r1, #20
+  0xe12f_ff32, // blx r2
+  0xe8bd_8010, // pop {r4, pc}
+];
+
+/** helper：调用 `DrawPoint(10, 20, 0xF800)` 并返回事件结构 param0。 */
+const DRAW_POINT_HELPER_WORDS = [
+  0xe92d_4070, // push {r4, r5, r6, lr}
+  0xe1a0_5002, // mov r5, r2
+  0xe24f_4050, // sub r4, pc, #0x50 -> image+0
+  0xe594_4000, // ldr r4, [r4]
+  0xe594_41dc, // ldr r4, [r4, #0x1dc] ; table[119] DrawPoint
+  0xe3a0_000a, // mov r0, #10
+  0xe3a0_1014, // mov r1, #20
+  0xe3a0_20f8, // mov r2, #0xF8
+  0xe1a0_2402, // lsl r2, r2, #8 -> 0xF800
+  0xe12f_ff34, // blx r4
+  0xe595_0004, // ldr r0, [r5, #4]
+  0xe8bd_8070, // pop {r4, r5, r6, pc}
+];
+
+function buildDrawExtension(): Uint8Array {
+  const image = new Uint8Array(DRAW_EXT_IMAGE_SIZE);
+  const view = new DataView(image.buffer);
+  image.set(new TextEncoder().encode("MRPGCMAP"), 0);
+  DRAW_LOAD_ENTRY_WORDS.forEach((word, index) => {
+    view.setUint32(8 + index * 4, word, true);
+  });
+  DRAW_POINT_HELPER_WORDS.forEach((word, index) => {
+    view.setUint32(0x40 + index * 4, word, true);
+  });
+  return image;
+}
+
+function bytesAsLuaString(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return text;
+}
+
 function startPackage(code: readonly number[], constants: readonly { type: "string"; value: string }[] = []): Uint8Array {
   return buildSyntheticPackage([
     {
@@ -101,6 +150,83 @@ describe("MrpSession：Lua / 真实 ABI 路径", () => {
       expect(session.fault?.kind).toBe("guest-fault");
       expect(session.fault?.message.length).toBeGreaterThan(0);
       expect(session.diagnostics().fault).toBe(session.fault);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it("Lua 会话把真实图形显存与输入事件接入会话帧和 Web 帧缓冲", async () => {
+    const extension = buildDrawExtension();
+    const startMr = encodeLuaChunk({
+      maxStackSize: 5,
+      constants: [
+        { type: "string", value: "_strCom" },
+        { type: "number", value: 800 },
+        { type: "string", value: bytesAsLuaString(extension) },
+        { type: "number", value: 0 },
+      ],
+      code: [
+        encodeABx("GETGLOBAL", 0, 0),
+        encodeABx("LOADK", 1, 1),
+        encodeABx("LOADK", 2, 2),
+        encodeABx("LOADK", 3, 3),
+        encodeABC("CALL", 0, 4, 1),
+        encodeABC("RETURN", 0, 1, 0),
+      ],
+    });
+    const packageBytes = buildSyntheticPackage([
+      { name: "start.mr", data: startMr },
+      { name: "draw.ext", data: extension },
+    ]);
+    let now = 0;
+    const session = await MrpSession.create({
+      packageBytes,
+      clock: { now: () => now },
+      frameInstructionBudget: 100_000,
+      width: 240,
+      height: 320,
+    });
+    try {
+      session.start();
+      expect(session.state).toBe("running");
+      expect(session.modules).toEqual({
+        main: "start.mr",
+        extensions: ["draw.ext"],
+      });
+      expect(session.diagnostics().lua).toMatchObject({
+        extensionImageLoads: 1,
+      });
+      expect(session.runtime.framebuffer.getPixel(10, 20)).toBe(0);
+
+      now += 16;
+      const idleFrame = session.step(now);
+      expect(idleFrame.fault).toBeUndefined();
+      expect(idleFrame.inputs).toEqual([]);
+      expect(idleFrame.dirtyRegion).toBeUndefined();
+
+      session.enqueueInput(
+        { kind: "keydown", code: 112 },
+        { kind: "keyup", code: 112 },
+      );
+      now += 16;
+      const inputFrame = session.step(now);
+      expect(inputFrame.fault).toBeUndefined();
+      expect(inputFrame.inputs).toHaveLength(2);
+      expect(inputFrame.inputs[0]?.outcome).toEqual({
+        status: "completed",
+        result: 17,
+      });
+      expect(inputFrame.inputs[1]?.outcome).toEqual({
+        status: "completed",
+        result: 17,
+      });
+      expect(inputFrame.dirtyRegion).toMatchObject({
+        x: 10,
+        y: 20,
+        width: 1,
+        height: 1,
+      });
+      expect(session.runtime.framebuffer.getPixel(10, 20)).toBe(0xf800);
     } finally {
       session.dispose();
     }

@@ -22,11 +22,14 @@
 > [docs/EXTENSIONS.md](./docs/EXTENSIONS.md)）已落地；真实商业样本使用 `start.mr` Lua
 > 字节码，已实现 Mythroad Lua 5.0 字节码解析、VM、基础标准库与固件 API 层
 > （[ADR-0012](./docs/adr/0012-mythroad-lua50-runtime.md)）。真实 `.ext` 的 150 槽 ABI
-> 运行时（含 `$` ram 文件同步 gzip、MD5、定时器与文件 / 内存 / 字符串基础槽）以及
-> `MrpSession` 的 Lua 路径已接入（[ADR-0013](./docs/adr/0013-real-ext-abi-runtime.md)）：
-> `pnpm e2e:real` 可启动 PvZ `start.mr` 并步进 120 帧，真实扩展 40ms 定时器运行。
-> 真实 `.ext` 的绘制 / 输入 / 音频槽与 Web 显存桥接尚未补齐，视觉上的「可交互画面」
-> 仍未满足；阶段验收缺口见 [ROADMAP.md](./ROADMAP.md) 与 [COMPATIBILITY.md](./COMPATIBILITY.md)。
+> 运行时（含 `$` ram 文件同步 gzip、MD5、定时器与文件 / 内存 / 字符串基础槽）、
+> `MrpSession` 的 Lua 路径以及真实图形 / 输入槽、真实显存到 Web 帧缓冲的桥接与浏览器
+> 字形提供者已接入（[ADR-0013](./docs/adr/0013-real-ext-abi-runtime.md)、
+> [ADR-0014](./docs/adr/0014-real-ext-graphics-input-bridge.md)）：`pnpm e2e:real` 可启动
+> PvZ `start.mr`、显示真实画面并响应软键 / 指针输入；追加 `--press 112 --post-frames 360`
+> 可复现“提示确认 → 加载 → 主菜单”的交互与真实脏帧输出。音频 / 网络槽、内部表 Lua C API
+> 与证书校验等仍未补齐；阶段 8 保持部分完成，验收缺口见 [ROADMAP.md](./ROADMAP.md) 与
+> [COMPATIBILITY.md](./COMPATIBILITY.md)。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
 > - 工程采用 pnpm workspace 分包管理（[ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md)）
@@ -129,6 +132,7 @@ pnpm trace:mrp test/fixtures/bench.mrp --frames 5 --json  # API 黑盒追踪（�
 pnpm profile:mrp <file.mrp> [--frames N] [--json] # 性能基线（需先 build）
 pnpm lua:mrp <file.mrp> [--budget N]  # Lua 5.0 / 固件层运行 start.mr（模拟 .ext 桥，需先 build）
 pnpm e2e:real     # 本地真实样本（默认 .tmp/roms/植物大战僵尸.mrp）端到端检查（Lua + 真实 .ext ABI）
+pnpm e2e:real --frames 120 --press 112 --post-frames 360   # 追加输入并检查真实显存变化
 pnpm build:pages  # 按 GitHub Pages 子路径构建 apps/web
 ```
 

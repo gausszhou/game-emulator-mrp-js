@@ -6,10 +6,11 @@
 > 当前进度：**阶段 0–7 与阶段 9 已完成；阶段 8 部分完成**（追踪器、兼容性文档、
 > 性能基线与显存回写优化已完成；真实商业样本 `start.mr` 为 Mythroad Lua 字节码，
 > 已实现 Lua 5.0 VM、基础标准库与固件 API 层（ADR-0012），并实现真实 `.ext` 150 槽
-> ABI 运行时、把 Lua 路径接入 `MrpSession`（ADR-0013）；`pnpm e2e:real` 可启动 PvZ
-> `start.mr` 并步进 120 帧；真实图形 / 输入 / 音频槽与 Web 显存桥接尚未完成，阶段 8
-> 「进入可交互画面」仍未满足，见 [COMPATIBILITY.md](./COMPATIBILITY.md)、ADR-0009 与
-> ADR-0013）。阶段 9 的测试基础设施、
+> ABI 运行时、把 Lua 路径接入 `MrpSession`（ADR-0013），并接入真实图形 / 输入槽、真实
+> 显存到 Web 帧缓冲的桥接与浏览器字形提供者（ADR-0014）；`pnpm e2e:real` 可启动 PvZ
+> `start.mr`、显示真实主菜单并响应软键 / 指针输入；音频 / 网络槽、存档与内部表 Lua C API
+> 仍待补，阶段 8 保持部分完成，见 [COMPATIBILITY.md](./COMPATIBILITY.md)、ADR-0009、
+> ADR-0013 与 ADR-0014）。阶段 9 的测试基础设施、
 > CI/Pages 发布流水线、NOTICE / GPLv2 规范、
 > 畸形输入安全上限与扩展评估已完成。
 > 架构基线见 [DESIGN_ARCH.md](./DESIGN_ARCH.md)，首批决策见
@@ -226,7 +227,7 @@ pal / unicorn ──▶ （零依赖）
 以真实 MRP 样本（放在 gitignore 的 `.tmp/` 中，不提交）驱动兼容性工作。
 
 - [x] **P0** 内置黑盒追踪器：按 API 调用流水统计缺失/未实现接口，输出可读报告
-- [~] **P1** 典型样本启动、渲染、输入、存档小范围验证（合成样本已覆盖；真实 PvZ 样本已通过 Lua + 真实 `.ext` ABI 启动并步进 120 帧，但真实绘制 / 输入 / 音频槽与 Web 显存桥接未完成，尚无可交互画面；见 COMPATIBILITY.md）
+- [~] **P1** 典型样本启动、渲染、输入、存档小范围验证（合成样本已覆盖；真实 PvZ 样本已通过 Lua + 真实 `.ext` ABI 启动、显示主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 有真实脏帧与扩展调用增长；音频 / 网络、存档读写与完整玩法仍待验证；见 COMPATIBILITY.md）
 - [x] **P1** 兼容性文档 `COMPATIBILITY.md`：已知可用/部分可用/不可用与原因
 - [x] **P1** 性能基线：每帧模拟耗时、绘制耗时、内存占用与浏览器帧率
 - [x] **P2** 热点优化（钩子开销、显存提交、分配器、API 分发）
@@ -241,9 +242,12 @@ pal / unicorn ──▶ （零依赖）
 > 用户提供的 `植物大战僵尸.mrp`（`.tmp/roms/`，不提交；112 条目 / 重复 `start.mr` /
 > 4 个 ARM 扩展）现可经 `MrpSession` 启动 `start.mr`（93 条 Lua 指令）、由真实 `.ext`
 > 加载 `mrc_loader.ext` / `cfunction.ext` / `game.ext`，并在 120 帧内运行 40ms 扩展
-> 定时器；`pnpm e2e:real` 退出码 0。真实绘制 / 输入 / 音频槽多为占位、内部表 Lua C API
-> 函数项为空、Web 显存 / 输入尚桥接，故「真实样本进入可交互画面」尚未满足（详见
-> [COMPATIBILITY.md](./COMPATIBILITY.md)）。
+> 定时器；`pnpm e2e:real` 退出码 0。真实图形 / 输入槽与 Web 显存 / 输入桥接已经接入
+> （[ADR-0014](docs/adr/0014-real-ext-graphics-input-bridge.md)），追加软键输入后 PvZ
+> 可显示“我要冒泡”/ `OURPALM` / 主菜单桌面并打开存档界面，真实脏帧与扩展调用有可复现
+> 增长；真实音频 / 网络槽、内部表 Lua C API 函数项、证书校验与完整存档 / 玩法尚未验收
+> （详见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。阶段 8 的最低“真实样本进入可交互
+> 画面”有证据，但整阶段保持部分完成。
 
 ---
 
@@ -272,7 +276,7 @@ pal / unicorn ──▶ （零依赖）
 | M5 | 主循环、`MrpSession`、诊断 | 阶段 5 | M | 已完成 |
 | M6 | Web 宿主可玩 MVP（Canvas + 输入 + 文件） | 阶段 6 | L | 已完成 |
 | M7 | 网络状态机 + Web Audio 完整接入 | 阶段 7 | M | 已完成 |
-| M8 | 真实样本兼容、追踪器、性能基线 | 阶段 8 | L | 部分完成（真实 `.ext` 启动 / 帧循环已可运行；真实绘制 / 输入 / Web 显存桥接待完成） |
+| M8 | 真实样本兼容、追踪器、性能基线 | 阶段 8 | L | 部分完成（真实 `.ext` 启动 / 帧循环 / 真实画面 / 输入已可运行；音频 / 网络 / 存档待完成） |
 | M9 | 发布、文档、安全、合规收尾 | 阶段 9 | M | 已完成 |
 
 ---

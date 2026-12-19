@@ -6,7 +6,7 @@
 
 用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
 
-**当前状态：阶段 0–7 与 9 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化，以及契约 / golden / 许可证头 / 畸形输入测试、CI 与 Pages 部署、`NOTICE` 与扩展边界文档已落地；真实商业样本的 `start.mr` 为 Mythroad Lua 5.0 字节码，已实现 chunk 解析 / Lua VM / 基础标准库 / 固件 API 层（ADR-0012）；真实 `.ext` 150 槽 ABI 与 `MrpSession` Lua 路径已接入（ADR-0013），`pnpm e2e:real` 可启动 PvZ `start.mr` 并步进 120 帧；真实绘制 / 输入 / 音频槽与 Web 显存桥接尚未完成（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
+**当前状态：阶段 0–7 与 9 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化，以及契约 / golden / 许可证头 / 畸形输入测试、CI 与 Pages 部署、`NOTICE` 与扩展边界文档已落地；真实商业样本的 `start.mr` 为 Mythroad Lua 5.0 字节码，已实现 chunk 解析 / Lua VM / 基础标准库 / 固件 API 层（ADR-0012）；真实 `.ext` 150 槽 ABI、`MrpSession` Lua 路径、真实图形 / 输入槽、真实显存到 Web 帧缓冲的桥接与浏览器字形提供者已接入（ADR-0013 / ADR-0014），`pnpm e2e:real` 可启动 PvZ `start.mr`、显示主菜单并响应输入；音频 / 网络槽、内部表 Lua C API 函数项与证书校验等尚未完成（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
 
 ## 必读文档与决策
 
@@ -28,6 +28,7 @@
   - [ADR-0011](docs/adr/0011-duplicate-entries-and-pvz-e2e.md)：重复条目名后项覆盖、PvZ 真实样本发现与 e2e:real 端到端检查
   - [ADR-0012](docs/adr/0012-mythroad-lua50-runtime.md)：Mythroad Lua 5.0 字节码运行时、整数语义、安全预算与真实 ABI 隔离
   - [ADR-0013](docs/adr/0013-real-ext-abi-runtime.md)：真实 `.ext` 150 槽 ABI 运行时、同步 ram 文件 / gzip、Lua 会话接入与兼容边界
+  - [ADR-0014](docs/adr/0014-real-ext-graphics-input-bridge.md)：真实 `.ext` 图形 / 输入槽、真实显存到 Web 帧缓冲的桥接与浏览器字形提供者
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界
@@ -80,6 +81,7 @@ pnpm trace:mrp test/fixtures/bench.mrp --frames 5
 pnpm profile:mrp test/fixtures/bench.mrp --frames 200
 pnpm lua:mrp .tmp/roms/植物大战僵尸.mrp   # Lua 5.0 / 固件层运行 start.mr（模拟 .ext 桥）
 pnpm e2e:real     # 本地真实样本（.tmp/roms/，不提交）端到端检查（Lua + 真实 .ext ABI）
+pnpm e2e:real --frames 120 --press 112 --post-frames 360   # 追加软键输入与真实显存变化检查
 pnpm dev          # apps/web
 pnpm preview
 ```

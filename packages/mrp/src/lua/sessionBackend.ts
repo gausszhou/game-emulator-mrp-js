@@ -12,10 +12,13 @@
  */
 
 import type { ApiCallRecord, MrpPackage } from "@gausszhou/mrp-core";
+import type { InputEvent } from "@gausszhou/mrp-pal";
 import {
   REAL_EXT_STUB_BASE,
   RealExtRuntime,
   realExtensionSlotName,
+  type RealExtFramebufferUpdate,
+  type RealExtGlyphProvider,
   type RealExtRuntimeOptions,
   type RealSlotCallInfo,
 } from "../realExt.ts";
@@ -42,6 +45,8 @@ export interface LuaSessionBackendOptions {
   readonly onApiRecord?: (record: ApiCallRecord) => void;
   /** 真实扩展打印输出的可选回调。 */
   readonly onPrint?: (text: string) => void;
+  /** 真实扩展的可选字形提供者。 */
+  readonly glyphProvider?: RealExtGlyphProvider;
 }
 
 export interface LuaSessionDiagnostics {
@@ -58,6 +63,79 @@ export interface LuaSessionDiagnostics {
 export interface LuaSessionModules {
   readonly main: string;
   readonly extensions: readonly string[];
+}
+
+/** 合成输入码 → 真实 Mythroad 按键码。 */
+function mapKeyCode(code: number): number | undefined {
+  switch (code) {
+    case 8:
+      return 23; // MR_KEY_CLEAR
+    case 9:
+      return 20; // MR_KEY_SELECT
+    case 13:
+    case 32:
+      return 20; // MR_KEY_SELECT
+    case 27:
+      return 17; // MR_KEY_SOFTLEFT
+    case 35:
+      return 11; // MR_KEY_POUND
+    case 42:
+      return 10; // MR_KEY_STAR
+    case 37:
+      return 14; // MR_KEY_LEFT
+    case 38:
+      return 12; // MR_KEY_UP
+    case 39:
+      return 15; // MR_KEY_RIGHT
+    case 40:
+      return 13; // MR_KEY_DOWN
+    case 65:
+      return 24; // MR_KEY_A
+    case 66:
+      return 25; // MR_KEY_B
+    case 112:
+      return 17; // MR_KEY_SOFTLEFT
+    case 113:
+      return 18; // MR_KEY_SOFTRIGHT
+    default:
+      break;
+  }
+  if (code >= 48 && code <= 57) return code - 48;
+  // 测试或上层已经提供真实 Mythroad 按键码（0..MR_KEY_NONE）时透传。
+  if (code >= 0 && code <= 27) return code;
+  return undefined;
+}
+
+function eventCodeOf(event: InputEvent): {
+  readonly type: number;
+  readonly param0: number;
+  readonly param1: number;
+} | null {
+  switch (event.kind) {
+    case "keydown":
+    case "keyup": {
+      const key = mapKeyCode(event.code ?? 0);
+      if (key === undefined) return null;
+      return {
+        type: event.kind === "keydown" ? 0 : 1, // MR_KEY_PRESS / MR_KEY_RELEASE
+        param0: key,
+        param1: 0,
+      };
+    }
+    case "pointerdown":
+    case "pointerup":
+    case "pointermove":
+      return {
+        type:
+          event.kind === "pointerdown"
+            ? 2
+            : event.kind === "pointerup"
+              ? 3
+              : 12, // MR_MOUSE_DOWN / UP / MOVE
+        param0: event.x ?? 0,
+        param1: event.y ?? 0,
+      };
+  }
 }
 
 export class LuaSessionBackend {
@@ -148,6 +226,9 @@ export class LuaSessionBackend {
       device: { hsman: "sdk", hstype: "sdk" },
       onSlotCall,
       ...(options.onPrint !== undefined ? { onPrint: options.onPrint } : {}),
+      ...(options.glyphProvider !== undefined
+        ? { glyphProvider: options.glyphProvider }
+        : {}),
     };
     const realExt = await RealExtRuntime.create(realExtOptions);
     try {
@@ -213,6 +294,20 @@ export class LuaSessionBackend {
 
   get printedOutput(): readonly string[] {
     return this.#realExt.printedOutput;
+  }
+
+  takeFramebufferUpdate(): RealExtFramebufferUpdate | undefined {
+    return this.#realExt.takeFramebufferUpdate();
+  }
+
+  get hasActiveExtension(): boolean {
+    return this.#realExt.hasActiveExtension;
+  }
+
+  dispatchInput(event: InputEvent) {
+    const mapped = eventCodeOf(event);
+    if (mapped === null) return null;
+    return this.#realExt.dispatchEvent(mapped.type, mapped.param0, mapped.param1);
   }
 
   diagnostics(): LuaSessionDiagnostics {

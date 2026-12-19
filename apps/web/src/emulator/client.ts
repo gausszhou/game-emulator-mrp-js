@@ -32,6 +32,7 @@ import type {
   PixelsPayload,
   StateInfo,
 } from "./protocol.ts";
+import { createCanvasGlyphProvider } from "./glyphProvider.ts";
 
 export interface ClientCallbacks {
   readonly onFrame?: (frame: FrameInfo) => void;
@@ -116,6 +117,7 @@ export class LocalEmulatorClient implements EmulatorClient {
   #loadCounter = 0;
   #audioEnabled = true;
   #audioSink: AudioSink | undefined;
+  readonly #glyphProvider = createCanvasGlyphProvider();
 
   constructor(callbacks: ClientCallbacks = {}) {
     this.#callbacks = callbacks;
@@ -152,6 +154,9 @@ export class LocalEmulatorClient implements EmulatorClient {
         : {}),
       ...(options.width !== undefined ? { width: options.width } : {}),
       ...(options.height !== undefined ? { height: options.height } : {}),
+      ...(this.#glyphProvider !== undefined
+        ? { extGlyphProvider: this.#glyphProvider }
+        : {}),
     };
     const session = await MrpSession.create(createOptions);
     this.#session = session;

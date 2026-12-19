@@ -39,6 +39,57 @@ const SIMPLE_HELPER_WORDS = [
 ];
 
 /**
+ * helper：保存事件输入指针，调用 `DrawPoint(10, 20, 0xF800)`，然后返回
+ * 事件结构中的 param0（`*(r2+4)`），用于同时验证图形槽与事件 bridge。
+ */
+const DRAW_POINT_HELPER_WORDS = [
+  0xe92d_4070, // push {r4, r5, r6, lr}
+  0xe1a0_5002, // mov r5, r2
+  0xe24f_4050, // sub r4, pc, #0x50 -> image+0
+  0xe594_4000, // ldr r4, [r4]       ; table
+  0xe594_41dc, // ldr r4, [r4, #0x1dc] ; table[119] DrawPoint
+  0xe3a0_000a, // mov r0, #10
+  0xe3a0_1014, // mov r1, #20
+  0xe3a0_20f8, // mov r2, #0xF8
+  0xe1a0_2402, // lsl r2, r2, #8 -> 0xF800
+  0xe12f_ff34, // blx r4
+  0xe595_0004, // ldr r0, [r5, #4]
+  0xe8bd_8070, // pop {r4, r5, r6, pc}
+];
+
+/** helper：`mr_getCharBitmap('A', 1, width*, height*)`，并把宽高写到镜像 +0x70/+0x74。 */
+const GET_CHAR_HELPER_WORDS = [
+  0xe92d_4070, // push {r4, r5, r6, lr}
+  0xe24f_504c, // sub r5, pc, #0x4c -> image+0
+  0xe595_4000, // ldr r4, [r5]       ; table
+  0xe594_4078, // ldr r4, [r4, #120] ; table[30]
+  0xe3a0_0041, // mov r0, #'A'
+  0xe3a0_1001, // mov r1, #1
+  0xe285_2070, // add r2, r5, #0x70
+  0xe285_3074, // add r3, r5, #0x74
+  0xe12f_ff34, // blx r4
+  0xe8bd_8070, // pop {r4, r5, r6, pc}
+];
+
+/** helper：按 AAPCS 调用 `DrawText(输入文本, 0, 0, 255, 0, 0, unicode=1, font=1)`。 */
+const DRAW_TEXT_HELPER_WORDS = [
+  0xe92d_4010, // push {r4, lr}
+  0xe1a0_0002, // mov r0, r2       ; 输入文本指针
+  0xe24f_4050, // sub r4, pc, #0x50 -> image+0
+  0xe594_4000, // ldr r4, [r4]
+  0xe594_41ec, // ldr r4, [r4, #0x1ec] ; table[123] DrawText
+  0xe3a0_1000, // mov r1, #0       ; x
+  0xe3a0_2000, // mov r2, #0       ; y
+  0xe3a0_3001, // mov r3, #1       ; is_unicode
+  0xe3a0_c001, // mov r12, #1      ; font
+  0xe92d_100e, // push {r1, r2, r3, r12} ; g=0, b=0, unicode=1, font=1
+  0xe3a0_30ff, // mov r3, #255     ; r
+  0xe12f_ff34, // blx r4
+  0xe28d_d010, // add sp, sp, #16
+  0xe8bd_8010, // pop {r4, pc}
+];
+
+/**
  * helper：把 callExtension 的 R2（输入字符串）作为文件名、R1（code）作为
  * filelen 输出指针，调用 table[125]。
  */
@@ -163,6 +214,94 @@ describe("RealExtRuntime", () => {
       expect(runtime.readU32((fileLengthPointer + 4) >>> 0)).toBe(outputPointerSentinel);
       expect(normalLength).toBe(normalPayload.length);
       expect(runtime.resolve(normalCall.returnValue, normalLength)).toEqual(normalPayload);
+
+      // 真实 _mr_readFile 每次普通 pack 读取都会返回新的 guest 缓冲区。
+      const repeatCall = runtime.callExtension(
+        { bytes: new TextEncoder().encode("abc\0"), length: 4 },
+        fileLengthPointer,
+      );
+      expect(repeatCall.returnValue).not.toBe(0);
+      expect(repeatCall.returnValue).not.toBe(normalCall.returnValue);
+      expect(runtime.resolve(repeatCall.returnValue, normalLength)).toEqual(normalPayload);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("真实图形槽写显存、生成脏区，并可派发事件", async () => {
+    const runtime = await RealExtRuntime.create({
+      filesystem: { read: () => undefined },
+      screenWidth: 240,
+      screenHeight: 320,
+    });
+    try {
+      const image = buildMinimalExt(DRAW_POINT_HELPER_WORDS);
+      runtime.loadExtension({ bytes: image, length: image.length }, 0);
+      expect(runtime.takeFramebufferUpdate()).toBeUndefined();
+
+      runtime.callExtension({ bytes: new Uint8Array(0), length: 0 }, 0);
+      const update = runtime.takeFramebufferUpdate();
+      expect(update).toBeDefined();
+      expect(update).toMatchObject({ x: 10, y: 20, width: 1, height: 1 });
+      expect(update?.pixels).toEqual(new Uint16Array([0xf800]));
+      expect(runtime.takeFramebufferUpdate()).toBeUndefined();
+
+      const eventCall = runtime.dispatchEvent(0, 17, 0);
+      expect(eventCall?.returnValue).toBe(17);
+      const eventUpdate = runtime.takeFramebufferUpdate();
+      expect(eventUpdate).toMatchObject({ x: 10, y: 20, width: 1, height: 1 });
+      expect(eventUpdate?.pixels[0]).toBe(0xf800);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("字形提供者可为 mr_getCharBitmap 生成宽度、高度与点阵", async () => {
+    const bitmap = new Uint8Array(16).fill(0xaa);
+    const runtime = await RealExtRuntime.create({
+      filesystem: { read: () => undefined },
+      glyphProvider: (character) =>
+        character === 0x41
+          ? { width: 8, height: 16, data: bitmap }
+          : undefined,
+    });
+    try {
+      const image = buildMinimalExt(GET_CHAR_HELPER_WORDS);
+      runtime.loadExtension({ bytes: image, length: image.length }, 0);
+      const call = runtime.callExtension(
+        { bytes: new Uint8Array(0), length: 0 },
+        0,
+      );
+      const base = runtime.lastLoadedExtension!.base;
+      expect(runtime.readU32((base + 0x70) >>> 0)).toBe(8);
+      expect(runtime.readU32((base + 0x74) >>> 0)).toBe(16);
+      expect(call.returnValue).not.toBe(0);
+      const glyph = runtime.readBytes(call.returnValue, 32);
+      expect([...glyph.subarray(0, 16)]).toEqual(Array(16).fill(0xaa));
+      expect([...glyph.subarray(16)]).toEqual(Array(16).fill(0));
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("DrawText 使用字形提供者按 Unicode 文本绘制到真实显存", async () => {
+    const bitmap = new Uint8Array(16).fill(0xff);
+    const runtime = await RealExtRuntime.create({
+      filesystem: { read: () => undefined },
+      glyphProvider: (character) =>
+        character === 0x41
+          ? { width: 8, height: 16, data: bitmap }
+          : undefined,
+    });
+    try {
+      const image = buildMinimalExt(DRAW_TEXT_HELPER_WORDS);
+      runtime.loadExtension({ bytes: image, length: image.length }, 0);
+      const text = new Uint8Array([0x00, 0x41, 0x00, 0x00]);
+      runtime.callExtension({ bytes: text, length: text.length }, 0);
+      const update = runtime.takeFramebufferUpdate();
+      expect(update).toMatchObject({ x: 0, y: 0, width: 8, height: 16 });
+      expect(update?.pixels.length).toBe(8 * 16);
+      expect([...update!.pixels]).toEqual(Array(8 * 16).fill(0xf800));
     } finally {
       runtime.close();
     }

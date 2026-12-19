@@ -59,9 +59,12 @@ ready ──start()──▶ running ──pause()──▶ paused
 5. 显存提交（`framebuffer.flush()` + `takeCommittedRegion()` → `frame.dirtyRegion`）
 6. 音频刷新（`runtime.flushAudio()` → `frame.audioBytes`）
 
-Lua / 真实 ABI 路径沿用相同的生命周期与帧计数，但 `step()` 只轮询 Lua 固件定时器与真实
-扩展定时器（PvZ 的 40ms 游戏循环由后者驱动）；当前尚未把真实扩展的输入 / 音频 / 网络
-和真实绘图桥接到合成 `runtime`，因此帧像素仍来自空闲的合成帧缓冲（待后续实现）。
+Lua / 真实 ABI 路径沿用相同的生命周期与帧计数。`step()` 轮询 Lua 固件定时器与真实扩展
+定时器（PvZ 的 40ms 游戏循环由后者驱动），并把输入事件映射为 Mythroad 事件派发给真实
+扩展；真实图形槽写入 `FRAMEBUFFER_START` 后，`step()` / `start()` 会把脏区镜像到会话
+`runtime.framebuffer`，因此 `frame.dirtyRegion` 与 Web / Worker 帧像素现在来自真实显存。
+音频 / 网络槽与 `_mr_c_internal_table` 的 Lua C API 仍待补；合成 runtime 目前作为真实
+显存的呈现镜像保留。
 
 ## 输入事件映射
 
@@ -119,6 +122,7 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
   `_mr_c_internal_table` 数据项、基础内存 / 字符串 / 文件槽、`_mr_c_function_new`、
   定时器、MD5（113–115）与 `_mr_readFile` 的 `$` ram 文件路径；`syncGzip.ts` 提供
   Guest 同步调用内的纯 TS gzip / deflate 解码，`md5.ts` 使用 88 字节 `md5_state_t`；
+  图形槽 29 / 30 / 118–124 / 128 / 129 与真实显存脏区、输入事件派发已实现；
 - `MrpSession` 在存在 `start.mr` 且无 `main.bin` / `main.ext` 时创建
   `LuaSessionBackend`，装配 Lua VM、`MythroadFirmware` 与 `RealExtRuntime`，并共享
   生命周期 / 预算 / 故障 / 退出 / 诊断语义；`pnpm e2e:real` 可启动 PvZ `start.mr`
@@ -126,9 +130,11 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
 - 兼容注意：ram 文件解压缓冲区预留尾部 padding；仅 `$` ram 文件路径把返回指针写到
   `filelen+4`；真实 `mr_free` 对缓冲区内部指针的释放采取忽略策略。这些措施不影响
   合成 `AbiBridge`；详见 ADR-0013；
-- 真实 `.ext` 的绘制 / 输入 / 音频 / 网络槽与 `_mr_c_internal_table` 的 Lua C API
-  函数项仍为占位，`pnpm e2e:real` 目前验证启动与帧循环而非可交互画面；
-  `pnpm lua:mrp <file.mrp>` 仍使用模拟 `.ext` 桥运行 Lua / 固件层（需先 `pnpm build`）。
+- 真实 `.ext` 的绘制 / 输入已接入；真实音频 / 网络槽、`mr_transbitmapDraw` /
+  `mr_drawRegion`（槽 147 / 148）与 `_mr_c_internal_table` 的 Lua C API 函数项仍待补。
+  `pnpm e2e:real --press 112 --post-frames 360` 可验证 PvZ 从软键确认到主菜单的真实脏帧
+  输出；无 `glyphProvider` 的 Node 环境在没有包内 `system/gb16.uc2` 时仍不显示文字；
+- `pnpm lua:mrp <file.mrp>` 仍使用模拟 `.ext` 桥运行 Lua / 固件层（需先 `pnpm build`）。
 
 ## API 黑盒追踪与性能基线
 
@@ -149,6 +155,8 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
 
 限额选项：`frameInstructionBudget`（默认 1,000,000，按基本块粒度保守中断，见
 ADR-0005）、`maxEventsPerFrame`（默认 256）、`diagnosticsLimit`（默认 50）。
+真实 ABI 相关选项：`extGlyphProvider` 可按 Unicode 提供 8x16 / 16x16 的 1bpp 字形，
+用于包内没有 `system/gb16.uc2` 时绘制文字（Web Worker 用 `OffscreenCanvas` 注入）。
 
 ## 脚本
 

@@ -8,12 +8,15 @@
  *
  * 用法：
  *   pnpm e2e:real [--sample <file.mrp>] [--frames N] [--budget N] [--json]
+ *   pnpm e2e:real --press 112 --post-frames 360
  *
  * 默认样本：`.tmp/roms/植物大战僵尸.mrp`（gitignore，不提交）。
  * 流程：解析 + 结构诊断 → `MrpSession.create`（按主程序格式选择合成 ARM 或
  * Lua + 真实 `.ext` ABI）→ `start()` → 逐帧 `step()`；
  * 启动/运行成功（进入 running 或正常 stopped）退出 0，仍不支持的格式退出 3 并打印
  * 原因，其他错误退出 1。Lua 路径使用可控时钟推进，以驱动真实扩展的 40ms 定时器。
+ * `--press` 会在初始帧循环后注入一次按键按下 / 抬起，并追加 `--post-frames` 帧，
+ * 用于验证真实扩展的输入与真实显存桥接。
  */
 
 import { createHash } from "node:crypto";
@@ -41,6 +44,8 @@ function optionValue(name, fallback) {
 let samplePath;
 let maxFrames;
 let budget;
+let press;
+let postFrames;
 try {
   samplePath = resolve(
     process.cwd(),
@@ -48,11 +53,23 @@ try {
   );
   maxFrames = Number(optionValue("--frames", "120"));
   budget = Number(optionValue("--budget", "1000000"));
+  press = args.includes("--press")
+    ? Number(optionValue("--press", ""))
+    : undefined;
   if (!Number.isFinite(maxFrames) || maxFrames < 0) {
     throw new RangeError("--frames 需要非负数字");
   }
   if (!Number.isFinite(budget) || budget <= 0) {
     throw new RangeError("--budget 需要正数");
+  }
+  if (press !== undefined) {
+    if (!Number.isInteger(press) || press < 0 || press > 0xffff_ffff) {
+      throw new RangeError("--press 需要 0..4294967295 的整数");
+    }
+    postFrames = Number(optionValue("--post-frames", "360"));
+    if (!Number.isInteger(postFrames) || postFrames < 0) {
+      throw new RangeError("--post-frames 需要非负整数");
+    }
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
@@ -137,6 +154,44 @@ try {
     session.step(clockNow);
     frameTimestamps.push(performance.now() - frameStartedAt);
   }
+  if (press !== undefined) {
+    const beforePixels = session.runtime.framebuffer.snapshotBytes();
+    const beforeCalls =
+      session.diagnostics().lua?.extensionGuestCalls ?? 0;
+    const beforeHash = createHash("sha256").update(beforePixels).digest("hex");
+    session.enqueueInput(
+      { kind: "keydown", code: press },
+      { kind: "keyup", code: press },
+    );
+    let interactionFrames = 0;
+    let interactionInputs = 0;
+    let dirtyFrames = 0;
+    for (
+      let index = 0;
+      index < (postFrames ?? 0) && session.state === "running";
+      index += 1
+    ) {
+      clockNow += 16;
+      const frame = session.step(clockNow);
+      interactionFrames += 1;
+      interactionInputs += frame.inputs.length;
+      if (frame.dirtyRegion !== undefined) dirtyFrames += 1;
+    }
+    const afterHash = createHash("sha256")
+      .update(session.runtime.framebuffer.snapshotBytes())
+      .digest("hex");
+    report.interaction = {
+      press,
+      postFrames: postFrames ?? 0,
+      frames: interactionFrames,
+      inputs: interactionInputs,
+      dirtyFrames,
+      extensionCallsBefore: beforeCalls,
+      extensionCallsAfter:
+        session.diagnostics().lua?.extensionGuestCalls ?? beforeCalls,
+      framebufferChanged: afterHash !== beforeHash,
+    };
+  }
   report.state = session.state;
   report.frames = session.frameCount;
   report.exitCode = session.exitCode;
@@ -219,6 +274,12 @@ if (json) {
       for (const line of report.lua.printedOutput.slice(0, 8)) {
         console.log(`扩展输出: ${line}`);
       }
+    }
+    if (report.interaction !== undefined) {
+      const interaction = report.interaction;
+      console.log(
+        `交互: 按键=${interaction.press}，追加帧=${interaction.frames}，输入事件=${interaction.inputs}，脏帧=${interaction.dirtyFrames}，扩展调用 ${interaction.extensionCallsBefore}→${interaction.extensionCallsAfter}，显存变化=${interaction.framebufferChanged ? "是" : "否"}`,
+      );
     }
   }
 }

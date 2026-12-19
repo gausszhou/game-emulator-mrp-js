@@ -261,6 +261,28 @@ describe("SessionWorkerHost 协议", () => {
     expect(messages.at(-1)).toMatchObject({ type: "state", state: "stopped" });
     expect(host.hasSession).toBe(false);
   });
+
+  it("把宿主字形提供者传给 MrpSession.create", async () => {
+    let received: { readonly extGlyphProvider?: unknown } | undefined;
+    const glyphProvider = (): undefined => undefined;
+    const messages: EmulatorResponse[] = [];
+    const host = new SessionWorkerHost({
+      post: (message) => messages.push(message),
+      glyphProvider,
+      createSession: async (options) => {
+        received = options;
+        throw new Error("停止创建");
+      },
+    });
+    await host.handleMessage({
+      type: "load",
+      requestId: 9,
+      bytes: new Uint8Array([1]).buffer,
+      options: {},
+    });
+    expect(received?.extGlyphProvider).toBe(glyphProvider);
+    expect(messages.at(-1)).toMatchObject({ type: "error", requestId: 9 });
+  });
 });
 
 describe("WorkerEmulatorClient 与 SessionWorkerHost 端到端", () => {

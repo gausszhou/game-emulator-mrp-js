@@ -230,8 +230,9 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   不再误把 `cfunction.ext` 当主程序；已实现 Mythroad Lua 5.0 chunk 解析、VM、基础
   标准库与固件 API 层（见下文与 [ADR-0012](./adr/0012-mythroad-lua50-runtime.md)）；
   后续真实 `.ext` 150 槽 ABI 与 `MrpSession` Lua 路径已由
-  [ADR-0013](./adr/0013-real-ext-abi-runtime.md) 接入，真实绘制 / 输入 / Web 显存
-  桥接仍未完成；
+  [ADR-0013](./adr/0013-real-ext-abi-runtime.md) 接入，真实图形 / 输入槽与 Web 显存 /
+  输入桥接由 [ADR-0014](./adr/0014-real-ext-graphics-input-bridge.md) 接入；音频 / 网络槽
+  与内部表 Lua C API 仍未完成；
 - **黑盒追踪**：`ApiTracer` 常驻 `AbiBridge.onApiCall`，有界聚合未知跳板调用、失败调用与
   API 使用统计，`session.tracer` / `diagnostics().apiTrace` / 诊断报告 / `pnpm trace:mrp`
   可读输出；未知跳板调用直接作为「缺失 API」证据；
@@ -269,7 +270,8 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - 新增 `pnpm e2e:real` 本地真实样本端到端 CLI：结构诊断 → 会话创建 / 启动 / 逐帧；
   ADR-0013 后 PvZ 走 Lua + 真实 `.ext` ABI 路径，`start.mr` 执行 93 条 Lua 指令、真实
   扩展 code 0/6 加载完成、40ms 扩展定时器在 120 帧内运行，CLI 退出码 0；真实绘制 /
-  输入 / 音频槽与 Web 显存桥接仍待实现，不应把该结果等同于「可交互画面」。
+  输入槽与 Web 显存 / 输入桥接已由 ADR-0014 接入，追加 `--press 112 --post-frames 360`
+  可验证软键输入、真实脏帧与主菜单；真实音频 / 网络槽仍未实现；
 
 **Mythroad Lua 5.0 运行时**（[ADR-0012](./adr/0012-mythroad-lua50-runtime.md)）：
 
@@ -301,11 +303,20 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   `ApiTracer`；
 - 兼容措施：ram 文件解压缓冲区预留尾部 padding、`$` ram 文件路径写 `filelen+4`、忽略
   真实 `mr_free` 对缓冲区内部指针的释放；这些措施不作用于合成 `AbiBridge`；
-- 当前限制：真实 ABI 的绘制（`mr_drawBitmap`、118–129 图形槽等）/ 输入 / 音频 / 网络槽
-  多为占位，`_mr_c_internal_table` 的 Lua C API 函数项为空；Lua 模式仍创建一个空闲合成
-  `AbiBridge` / `MrpRuntime` 以维持现有会话属性和 Web framebuffer 接口，真实显存与输入
-  尚未桥接；PvZ 的 `mrc_verifyMrpCertificate_V1 ... errorcode = 25` 是证书校验失败后
-  Normal MODE 继续的已知警告。
+- **真实图形 / 输入桥接**（[ADR-0014](./adr/0014-real-ext-graphics-input-bridge.md)）：
+  `RealExtRuntime` 实现 `mr_drawBitmap`、`mr_getCharBitmap`、118–124、`DrawTextEx`、
+  `EffSetCon` 等槽，直接写 `FRAMEBUFFER_START` 并维护脏区；`MrpSession` 的 Lua 路径把
+  `takeFramebufferUpdate()` 镜像到 `runtime.framebuffer`，使 `frame.dirtyRegion` 与 Web 帧
+  像素来自真实显存；输入事件映射为 Mythroad 按键 / 指针事件并通过 helper code 1 或
+  `_mr_TestCom(2)` 事件函数派发。Web Worker 可注入 `OffscreenCanvas` 字形提供者，在
+  包内没有 `system/gb16.uc2` 时显示中文文字；
+- 当前限制：真实音频 / 网络槽、`mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
+  `_mr_c_internal_table` 的 Lua C API 函数项仍待补；Lua 模式仍保留一个空闲合成
+  `AbiBridge` / `MrpRuntime` 作为真实显存的呈现镜像，每个会话仍有两个 Unicorn 实例；
+  PvZ 的 `mrc_verifyMrpCertificate_V1 ... errorcode = 25` 与加载期的
+  `Mem-S: WARNING:no memory,need[...]`（cfunction 内部 600 KiB 池）是已知但不阻塞主菜单的
+  警告；阶段 8 最低“可交互画面”验收已有可复现证据，但完整玩法 / 存档 / 音频 / 网络尚待
+  验证。
 
 ---
 

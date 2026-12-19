@@ -46,7 +46,12 @@ import {
   type CodeHookHandle,
   type MemoryPermission,
 } from "@gausszhou/mrp-core";
-import { HeapAllocator, HeapError } from "@gausszhou/mrp-runtime";
+import {
+  HeapAllocator,
+  HeapError,
+  packRgb565,
+  unpackRgb565,
+} from "@gausszhou/mrp-runtime";
 import { bytesToLuaString, luaStringToBytes } from "./lua/byteString.ts";
 import { MD5_STATE_SIZE, md5Append, md5Finish, md5Init } from "./md5.ts";
 import { gunzipSync, isGzipData, SyncGzipError } from "./syncGzip.ts";
@@ -83,6 +88,7 @@ const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_POINTER_BYTES = 4 * 1024 * 1024;
 const DEFAULT_MAX_FILE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_PRINT_CHARS = 64 * 1024;
+const REAL_SLOT_STACK_ARG_COUNT = 8;
 /** MRC 装载器会在 ram 文件解压缓冲区尾部写元数据；host 侧多留空间避免越界。 */
 const REAL_RAM_FILE_BUFFER_PADDING_BYTES = 0x2000;
 const MAX_RAM_FILENAME_BYTES = 256;
@@ -273,10 +279,24 @@ export interface RealExtDeviceInfo {
   readonly hsver: number;
 }
 
+/** 由宿主提供的 16x16 点阵字形；`data` 为按行打包的 1bpp 位图。 */
+export interface RealExtGlyph {
+  readonly width: number;
+  readonly height: number;
+  readonly data: Uint8Array;
+}
+
+/** 按 Unicode 字符取字形；返回 undefined 时回退到包内 `system/gb16.uc2`。 */
+export type RealExtGlyphProvider = (
+  character: number,
+) => RealExtGlyph | undefined;
+
 export interface RealSlotCallInfo {
   readonly slot: number;
   /** 调用时的 R0–R3（栈参数不包含在内）。 */
   readonly args: readonly number[];
+  /** 调用时栈上的前 8 个字（对应 AAPCS 第 5–12 个参数）；越界时省略。 */
+  readonly stackArgs?: readonly number[];
   /** 调用者的返回地址（LR）。 */
   readonly lr: number;
   readonly result: number | void;
@@ -303,6 +323,20 @@ export interface RealExtRuntimeOptions {
   readonly onPrint?: (text: string) => void;
   /** 每次函数槽调用后触发的诊断回调（异常不会影响 Guest）。 */
   readonly onSlotCall?: (info: RealSlotCallInfo) => void;
+  /**
+   * 可选字形提供者。Web 宿主可用浏览器字体按需生成，使真实扩展的
+   * `mr_getCharBitmap` / `DrawText` 在包内没有 `system/gb16.uc2` 时仍可显示文字。
+   */
+  readonly glyphProvider?: RealExtGlyphProvider;
+}
+
+/** 一帧内更新过的真实显存区域（像素为 RGB565，按行排列）。 */
+export interface RealExtFramebufferUpdate {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly pixels: Uint16Array;
 }
 
 interface RealFileHandle {
@@ -404,6 +438,7 @@ export class RealExtRuntime
   readonly #maxPrintChars: number;
   readonly #onPrint: ((text: string) => void) | undefined;
   readonly #onSlotCall: ((info: RealSlotCallInfo) => void) | undefined;
+  readonly #glyphProvider: RealExtGlyphProvider | undefined;
   readonly #device: RealExtDeviceInfo;
   readonly #width: number;
   readonly #height: number;
@@ -419,6 +454,7 @@ export class RealExtRuntime
   readonly #fileCache = new Map<string, Uint8Array>();
   readonly #pointerLengths = new Map<number, number>();
   readonly #printed: string[] = [];
+  readonly #glyphCache = new Map<number, RealExtGlyph>();
 
   #busy = false;
   #closed = false;
@@ -442,11 +478,14 @@ export class RealExtRuntime
   #timerRunning = false;
   #timerDueAt: number | undefined;
   #timerIntervalMs = 0;
+  #eventFunction: number | undefined;
+  #timerFunction: number | undefined;
 
   #imageLoads = 0;
   #guestCalls = 0;
   #fontBitmapAddress = 0;
-  #filePointerCache = new Map<string, { readonly pointer: number; readonly length: number }>();
+  #fontData: Uint8Array | null | undefined;
+  #dirtyFramebuffer: { x0: number; y0: number; x1: number; y1: number } | undefined;
 
   private constructor(cpu: UnicornCpu, options: RealExtRuntimeOptions) {
     this.cpu = cpu;
@@ -465,6 +504,7 @@ export class RealExtRuntime
     this.#maxPrintChars = positiveInteger(options.maxPrintChars, DEFAULT_MAX_PRINT_CHARS);
     this.#onPrint = options.onPrint;
     this.#onSlotCall = options.onSlotCall;
+    this.#glyphProvider = options.glyphProvider;
     this.#width = positiveInteger(options.screenWidth, 240);
     this.#height = positiveInteger(options.screenHeight, 320);
     this.#packFilename = options.packFilename ?? "app.mrp";
@@ -515,6 +555,15 @@ export class RealExtRuntime
     return this.#guestCalls;
   }
 
+  /** 当前 guest 堆已分配 / 剩余字节，供诊断与测试观察。 */
+  get heapAllocatedBytes(): number {
+    return this.#heap.allocatedBytes;
+  }
+
+  get heapFreeBytes(): number {
+    return this.#heap.freeBytes;
+  }
+
   get printedOutput(): readonly string[] {
     return [...this.#printed];
   }
@@ -541,6 +590,57 @@ export class RealExtRuntime
       running: this.#timerRunning,
       intervalMs: this.#timerIntervalMs,
       dueAtMs: this.#timerDueAt,
+    };
+  }
+
+  /** 是否已加载了可通过 helper 调用的 `.ext`。 */
+  get hasActiveExtension(): boolean {
+    return this.#mrCfunctionP !== undefined && this.#mrHelper !== undefined;
+  }
+
+  get framebufferWidth(): number {
+    return this.#width;
+  }
+
+  get framebufferHeight(): number {
+    return this.#height;
+  }
+
+  /** 是否有尚未取走的真实显存改动。 */
+  get framebufferDirty(): boolean {
+    return this.#dirtyFramebuffer !== undefined;
+  }
+
+  /**
+   * 取走自上次调用以来真实显存（`FRAMEBUFFER_START`）的改动区域与像素。
+   *
+   * 返回像素为 RGB565、按行排列，长度等于 `width * height`；没有改动时返回
+   * `undefined`。直接由 guest 写入显存而未经绘图槽时会由 `mr_drawBitmap`
+   * / `DispUpEx` 标记整屏，覆盖这类路径。
+   */
+  takeFramebufferUpdate(): RealExtFramebufferUpdate | undefined {
+    const dirty = this.#dirtyFramebuffer;
+    if (dirty === undefined) return undefined;
+    this.#dirtyFramebuffer = undefined;
+    const width = dirty.x1 - dirty.x0 + 1;
+    const height = dirty.y1 - dirty.y0 + 1;
+    const pixels = new Uint16Array(width * height);
+    const rowBytes = width * 2;
+    for (let row = 0; row < height; row += 1) {
+      const address =
+        FRAMEBUFFER_START + ((dirty.y0 + row) * this.#width + dirty.x0) * 2;
+      const bytes = this.readBytes(address >>> 0, rowBytes);
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let column = 0; column < width; column += 1) {
+        pixels[row * width + column] = view.getUint16(column * 2, true);
+      }
+    }
+    return {
+      x: dirty.x0,
+      y: dirty.y0,
+      width,
+      height,
+      pixels,
     };
   }
 
@@ -669,9 +769,41 @@ export class RealExtRuntime
     if (now < this.#timerDueAt) return false;
     this.#timerRunning = false;
     this.#timerDueAt = undefined;
+    if (this.#timerFunction !== undefined) {
+      this.#runGuestCall({ entry: this.#timerFunction, args: [] });
+      return true;
+    }
     if (this.#mrCfunctionP === undefined || this.#mrHelper === undefined) return false;
     this.callExtension({ bytes: new Uint8Array(0), length: 0 }, 2);
     return true;
+  }
+
+  /**
+   * 向扩展派发一条真实事件（Mythroad `mr_c_event_st`）。
+   *
+   * 未注册 `_mr_TestCom(2, fn)` 时走 `.ext` helper 的 code=1 事件通道；
+   * 注册了事件函数时按真实固件行为直接调用该函数。未加载扩展返回 null。
+   */
+  dispatchEvent(
+    type: number,
+    param0: number,
+    param1: number,
+  ): MythroadExtensionCall | null {
+    this.#assertUsable();
+    if (this.#eventFunction !== undefined) {
+      const result = this.#runGuestCall({
+        entry: this.#eventFunction,
+        args: [type >>> 0, param0 >>> 0, param1 >>> 0],
+      });
+      return { output: new Uint8Array(0), returnValue: result };
+    }
+    if (!this.hasActiveExtension) return null;
+    const bytes = new Uint8Array(20);
+    const view = new DataView(bytes.buffer);
+    view.setInt32(0, type | 0, true);
+    view.setInt32(4, param0 | 0, true);
+    view.setInt32(8, param1 | 0, true);
+    return this.callExtension({ bytes, length: bytes.length }, 1);
   }
 
   /** 暂停/恢复时平移扩展定时器到期时刻，避免暂停后立即补发。 */
@@ -945,9 +1077,11 @@ export class RealExtRuntime
     const returnAddress = context.lr;
     if (this.#onSlotCall !== undefined) {
       try {
+        const stackArgs = this.#readStackArgs(context.sp);
         this.#onSlotCall({
           slot,
           args: [context.r0, context.r1, context.r2, context.r3],
+          ...(stackArgs !== undefined ? { stackArgs } : {}),
           lr: context.lr,
           result,
         });
@@ -959,6 +1093,22 @@ export class RealExtRuntime
       this.cpu.writeRegister("r0", result >>> 0);
     }
     this.cpu.writeRegister("pc", returnAddress);
+  }
+
+  /** 读取调用现场栈上的前若干参数；栈越界时返回 undefined。 */
+  #readStackArgs(sp: number): number[] | undefined {
+    const byteLength = REAL_SLOT_STACK_ARG_COUNT * 4;
+    try {
+      const bytes = this.cpu.readMemory(sp, byteLength);
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const args: number[] = [];
+      for (let index = 0; index < REAL_SLOT_STACK_ARG_COUNT; index += 1) {
+        args.push(view.getUint32(index * 4, true));
+      }
+      return args;
+    } catch {
+      return undefined;
+    }
   }
 
   #runGuestCall(spec: {
@@ -1183,7 +1333,9 @@ export class RealExtRuntime
       return 0;
     });
     this.#registerSlot(28, () => 0);
-    this.#registerSlot(29, () => undefined);
+    this.#registerSlot(29, (call) => {
+      this.#mrDrawBitmap(call.context);
+    });
     this.#registerSlot(30, (call) => this.#getCharBitmap(call.context));
     this.#registerSlot(31, (call) => {
       this.#timerIntervalMs = call.context.arg(0) & 0xffff;
@@ -1231,18 +1383,18 @@ export class RealExtRuntime
     this.#registerSlot(113, (call) => this.#md5InitSlot(call.context));
     this.#registerSlot(114, (call) => this.#md5AppendSlot(call.context));
     this.#registerSlot(115, (call) => this.#md5FinishSlot(call.context));
-    this.#registerSlot(118, () => undefined);
-    this.#registerSlot(119, () => undefined);
-    this.#registerSlot(120, () => undefined);
-    this.#registerSlot(121, () => undefined);
-    this.#registerSlot(122, () => undefined);
-    this.#registerSlot(123, () => 0);
-    this.#registerSlot(124, () => 0);
+    this.#registerSlot(118, (call) => this.#dispUpEx(call.context));
+    this.#registerSlot(119, (call) => this.#drawPointSlot(call.context));
+    this.#registerSlot(120, (call) => this.#drawBitmapSlot(call.context));
+    this.#registerSlot(121, (call) => this.#drawBitmapExSlot(call.context));
+    this.#registerSlot(122, (call) => this.#drawRectSlot(call.context));
+    this.#registerSlot(123, (call) => this.#drawTextSlot(call.context));
+    this.#registerSlot(124, (call) => this.#bitmapCheckSlot(call.context));
     this.#registerSlot(125, (call) => this.#readFile(call.context));
     this.#registerSlot(126, (call) => this.#wideStringLength(call.context));
     this.#registerSlot(127, () => 0);
-    this.#registerSlot(128, () => 0);
-    this.#registerSlot(129, () => 0);
+    this.#registerSlot(128, (call) => this.#drawTextExSlot(call.context));
+    this.#registerSlot(129, (call) => this.#effectSetCon(call.context));
     this.#registerSlot(130, (call) => this.#testCom(call.context));
     this.#registerSlot(131, (call) => this.#testCom1(call.context));
     this.#registerSlot(133, (call) => {
@@ -1555,15 +1707,780 @@ export class RealExtRuntime
 
   #getCharBitmap(context: RealSlotContext): number {
     const character = context.arg(0) & 0xffff;
-    const width = character < 0x100 ? 8 : 16;
-    const height = 16;
-    if (context.arg(2) !== 0) this.writeU32(context.arg(2), width);
-    if (context.arg(3) !== 0) this.writeU32(context.arg(3), height);
-    // 暂无真实字库：返回一块零位图，保证测量 / 克隆路径不会解引用空指针。
+    const glyph = this.#glyphFor(character);
+    if (context.arg(2) !== 0) this.writeU32(context.arg(2), glyph.width);
+    if (context.arg(3) !== 0) this.writeU32(context.arg(3), glyph.height);
     if (this.#fontBitmapAddress === 0) {
-      this.#fontBitmapAddress = this.#malloc(16 * 32);
+      this.#fontBitmapAddress = this.#malloc(32);
     }
+    this.writeBytes(this.#fontBitmapAddress, glyph.data);
     return this.#fontBitmapAddress;
+  }
+
+  /** 读取真实固件的 16x16 点阵字库（`system/gb16.uc2`，每字 32 字节）。 */
+  #loadFontData(): Uint8Array | null {
+    if (this.#fontData !== undefined) return this.#fontData;
+    const data = this.#readFileData("system/gb16.uc2");
+    this.#fontData = data === undefined ? null : data;
+    return this.#fontData;
+  }
+
+  /**
+   * 取一个字符的点阵与宽高。
+   *
+   * ASCII 按 8x16、其余按 16x16 处理；字库缺失或越界时返回全零的点阵，
+   * 仍然保证返回位于 guest 内存中的可读缓冲区。字库文件没有随商业样本
+   * 分发时，文字不会显示，但不会导致扩展崩溃。
+   */
+  #glyphFor(character: number): {
+    readonly width: number;
+    readonly height: number;
+    readonly data: Uint8Array;
+  } {
+    const cached = this.#glyphCache.get(character);
+    if (cached !== undefined) return cached;
+    if (this.#glyphProvider !== undefined) {
+      try {
+        const provided = this.#glyphProvider(character);
+        if (provided !== undefined) {
+          const width = Math.trunc(provided.width);
+          const height = Math.trunc(provided.height);
+          const bytesPerRow = (width + 7) >> 3;
+          const needed = bytesPerRow * height;
+          if (
+            width > 0 &&
+            height > 0 &&
+            width <= 16 &&
+            height <= 16 &&
+            needed <= 32 &&
+            provided.data.length >= needed
+          ) {
+            const data = new Uint8Array(32);
+            data.set(provided.data.subarray(0, needed));
+            const glyph = { width, height, data };
+            this.#glyphCache.set(character, glyph);
+            return glyph;
+          }
+        }
+      } catch {
+        // 宿主字形提供者异常时回退到包内字库，不能中断 Guest。
+      }
+    }
+    const width = character < 0x80 ? 8 : 16;
+    const data = new Uint8Array(32);
+    const font = this.#loadFontData();
+    if (font !== null) {
+      const offset = character * 32;
+      if (offset >= 0 && offset + 32 <= font.length) {
+        data.set(font.subarray(offset, offset + 32));
+      }
+    }
+    const glyph = { width, height: 16, data };
+    this.#glyphCache.set(character, glyph);
+    return glyph;
+  }
+
+  #readTextCodes(address: number, unicode: boolean): number[] {
+    const codes: number[] = [];
+    if (unicode) {
+      for (let index = 0; index < 4096; index += 1) {
+        const bytes = this.readBytes((address + index * 2) >>> 0, 2);
+        const character = (bytes[0]! << 8) | bytes[1]!;
+        if (character === 0) break;
+        codes.push(character);
+      }
+      return codes;
+    }
+    const bytes = luaStringToBytes(this.readCString(address));
+    let text: string;
+    try {
+      text = new TextDecoder("gbk").decode(bytes);
+    } catch {
+      text = bytesToLuaString(bytes);
+    }
+    for (const character of text) {
+      if (codes.length >= 4096) break;
+      codes.push(character.codePointAt(0)!);
+    }
+    return codes;
+  }
+
+  #drawGlyph(
+    x: number,
+    y: number,
+    glyph: {
+      readonly width: number;
+      readonly height: number;
+      readonly data: Uint8Array;
+    },
+    color: number,
+    clip?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number },
+  ): void {
+    const bytesPerRow = (glyph.width + 7) >> 3;
+    for (let row = 0; row < glyph.height; row += 1) {
+      const py = y + row;
+      if (py < 0 || py >= this.#height) continue;
+      if (clip !== undefined && (py < clip.top || py >= clip.bottom)) continue;
+      for (let column = 0; column < glyph.width; column += 1) {
+        const byte = glyph.data[row * bytesPerRow + (column >> 3)] ?? 0;
+        if ((byte & (0x80 >> (column & 7))) === 0) continue;
+        const px = x + column;
+        if (px < 0 || px >= this.#width) continue;
+        if (clip !== undefined && (px < clip.left || px >= clip.right)) continue;
+        this.#writeFramebufferPixel(px, py, color);
+      }
+    }
+  }
+
+  #drawTextAt(
+    address: number,
+    x: number,
+    y: number,
+    color: number,
+    unicode: boolean,
+  ): number {
+    const lineHeight = 16;
+    let cursorX = x;
+    let cursorY = y;
+    let drawn = 0;
+    for (const character of this.#readTextCodes(address, unicode)) {
+      if (character === 0x0a || character === 0x0d) {
+        cursorX = x;
+        cursorY += lineHeight;
+        continue;
+      }
+      const glyph = this.#glyphFor(character);
+      this.#drawGlyph(cursorX, cursorY, glyph, color);
+      cursorX += glyph.width;
+      drawn += 1;
+    }
+    return drawn;
+  }
+
+  #drawRectSlot(context: RealSlotContext): void {
+    const x = toInt16(context.arg(0));
+    const y = toInt16(context.arg(1));
+    const width = toInt16(context.arg(2));
+    const height = toInt16(context.arg(3));
+    const color = packRgb565(
+      context.arg(4) & 0xff,
+      context.arg(5) & 0xff,
+      context.arg(6) & 0xff,
+    );
+    this.#fillFramebuffer(x, y, width, height, color);
+  }
+
+  #drawPointSlot(context: RealSlotContext): void {
+    this.#writeFramebufferPixel(
+      toInt16(context.arg(0)),
+      toInt16(context.arg(1)),
+      context.arg(2) & 0xffff,
+    );
+  }
+
+  #mrDrawBitmap(context: RealSlotContext): void {
+    const source = context.arg(0);
+    const x = toInt16(context.arg(1));
+    const y = toInt16(context.arg(2));
+    const width = context.arg(3) & 0xffff;
+    const height = context.arg(4) & 0xffff;
+    if (source !== FRAMEBUFFER_START) {
+      this.#blitBitmap(source, x, y, width, height, 2, 0, 0, 0, width);
+    }
+    // `_DispUpEx` 传入的是整屏缓冲；`mr_drawBitmap` 是宿主呈现边界，
+    // 因此无论源缓冲是否就是显存，都标记整屏，覆盖 guest 直接写显存的路径。
+    this.#markFramebufferRect(0, 0, this.#width, this.#height);
+  }
+
+  #dispUpEx(context: RealSlotContext): number {
+    const x = toInt16(context.arg(0));
+    const y = toInt16(context.arg(1));
+    const width = context.arg(2) & 0xffff;
+    const height = context.arg(3) & 0xffff;
+    if (width > 0 && height > 0) {
+      this.#markFramebufferRect(x, y, width, height);
+    }
+    return 0;
+  }
+
+  #drawBitmapSlot(context: RealSlotContext): void {
+    this.#blitBitmap(
+      context.arg(0),
+      toInt16(context.arg(1)),
+      toInt16(context.arg(2)),
+      context.arg(3) & 0xffff,
+      context.arg(4) & 0xffff,
+      context.arg(5) & 0xffff,
+      context.arg(6) & 0xffff,
+      toInt16(context.arg(7)),
+      toInt16(context.arg(8)),
+      toInt16(context.arg(9)),
+    );
+  }
+
+  #drawBitmapExSlot(context: RealSlotContext): void {
+    const source = this.#readBitmapDrawStruct(context.arg(0));
+    const destination = this.#readBitmapDrawStruct(context.arg(1));
+    const width = context.arg(2) & 0xffff;
+    const height = context.arg(3) & 0xffff;
+    const transform = this.#readTransMatrix(context.arg(4));
+    const transparent = context.arg(5) & 0xffff;
+    const a = transform.A;
+    const b = transform.B;
+    const c = transform.C;
+    const d = transform.D;
+    const det = a * d - b * c;
+    if (det === 0) return;
+    const centerX = (destination.x + Math.trunc(width / 2)) | 0;
+    const centerY = (destination.y + Math.trunc(height / 2)) | 0;
+    let maxY = (Math.abs(c) * width + Math.abs(d) * height) >> 9;
+    maxY = Math.min(maxY, destination.h - centerY);
+    let minY = 0 - maxY;
+    minY = Math.max(minY, 0 - centerY);
+    for (let dy = minY; dy < maxY; dy += 1) {
+      let maxX = Math.min(
+        d === 0
+          ? 999
+          : Math.trunc(
+              Math.max(
+                ((width * det) >> 9) + b * dy,
+                b * dy - ((width * det) >> 9),
+              ) / d,
+            ),
+        c === 0
+          ? 999
+          : Math.trunc(
+              Math.max(
+                a * dy + ((height * det) >> 9),
+                a * dy - ((height * det) >> 9),
+              ) / c,
+            ),
+      );
+      let minX = Math.max(
+        d === 0
+          ? -999
+          : Math.trunc(
+              Math.min(
+                b * dy - ((width * det) >> 9),
+                ((width * det) >> 9) + b * dy,
+              ) / d,
+            ),
+        c === 0
+          ? -999
+          : Math.trunc(
+              Math.min(
+                a * dy - ((height * det) >> 9),
+                a * dy + ((height * det) >> 9),
+              ) / c,
+            ),
+      );
+      maxX = Math.min(maxX, destination.w - centerX);
+      minX = Math.max(minX, 0 - centerX);
+      for (let dx = minX; dx < maxX; dx += 1) {
+        const offsetY = Math.trunc(((a * dy - c * dx) << 8) / det) + Math.trunc(height / 2);
+        const offsetX = Math.trunc(((d * dx - b * dy) << 8) / det) + Math.trunc(width / 2);
+        if (offsetY < 0 || offsetY >= height || offsetX < 0 || offsetX >= width) {
+          continue;
+        }
+        const sourceX = offsetX + source.x;
+        const sourceY = offsetY + source.y;
+        if (sourceX < 0 || sourceY < 0 || sourceX >= source.w || sourceY >= source.h) {
+          continue;
+        }
+        const pixel = this.#readGuestPixel(
+          source.p + (sourceY * source.w + sourceX) * 2,
+        );
+        if (transform.rop !== 2 && (transform.rop !== 6 || pixel === transparent)) {
+          continue;
+        }
+        const destX = dx + centerX;
+        const destY = dy + centerY;
+        if (
+          destX < 0 ||
+          destY < 0 ||
+          destX >= destination.w ||
+          destY >= destination.h
+        ) {
+          continue;
+        }
+        this.#writeGuestPixel(
+          destination.p + (destY * destination.w + destX) * 2,
+          pixel,
+        );
+      }
+    }
+    // 目标缓冲区通常是显存；统一标记对应屏幕，交给会话侧裁剪。
+    if (
+      destination.p >= FRAMEBUFFER_START &&
+      destination.p < FRAMEBUFFER_START + this.#width * this.#height * 2
+    ) {
+      this.#markFramebufferRect(0, 0, this.#width, this.#height);
+    }
+  }
+
+  #readBitmapDrawStruct(address: number): {
+    readonly p: number;
+    readonly w: number;
+    readonly h: number;
+    readonly x: number;
+    readonly y: number;
+  } {
+    const bytes = this.readBytes(address, 12);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return {
+      p: view.getUint32(0, true),
+      w: view.getUint16(4, true),
+      h: view.getUint16(6, true),
+      x: view.getUint16(8, true),
+      y: view.getUint16(10, true),
+    };
+  }
+
+  #readTransMatrix(address: number): {
+    readonly A: number;
+    readonly B: number;
+    readonly C: number;
+    readonly D: number;
+    readonly rop: number;
+  } {
+    const bytes = this.readBytes(address, 10);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return {
+      A: view.getInt16(0, true),
+      B: view.getInt16(2, true),
+      C: view.getInt16(4, true),
+      D: view.getInt16(6, true),
+      rop: view.getUint16(8, true),
+    };
+  }
+
+  #bitmapCheckSlot(context: RealSlotContext): number {
+    const source = context.arg(0);
+    const x = toInt16(context.arg(1));
+    const y = toInt16(context.arg(2));
+    const width = context.arg(3) & 0xffff;
+    const height = context.arg(4) & 0xffff;
+    const transparent = context.arg(5) & 0xffff;
+    const colorCheck = context.arg(6) & 0xffff;
+    if (width === 0 || height === 0) return 0;
+    const left = Math.max(0, x);
+    const top = Math.max(0, y);
+    const right = Math.min(this.#width, x + width);
+    const bottom = Math.min(this.#height, y + height);
+    if (left >= right || top >= bottom) return 0;
+    let count = 0;
+    for (let row = top; row < bottom; row += 1) {
+      for (let column = left; column < right; column += 1) {
+        const sourceOffset =
+          source + ((row - y) * width + (column - x)) * 2;
+        const pixel = this.#readGuestPixel(sourceOffset);
+        if (pixel === transparent) continue;
+        if (this.#readFramebufferPixel(column, row) !== colorCheck) count += 1;
+      }
+    }
+    return count;
+  }
+
+  #drawTextSlot(context: RealSlotContext): number {
+    const color = packRgb565(
+      context.arg(3) & 0xff,
+      context.arg(4) & 0xff,
+      context.arg(5) & 0xff,
+    );
+    this.#drawTextAt(
+      context.arg(0),
+      toInt16(context.arg(1)),
+      toInt16(context.arg(2)),
+      color,
+      context.arg(6) !== 0,
+    );
+    return 0;
+  }
+
+  #drawTextExSlot(context: RealSlotContext): number {
+    const address = context.arg(0);
+    const x = toInt16(context.arg(1));
+    const y = toInt16(context.arg(2));
+    // AAPCS：前三个参数占用 r0-r3 中的三个，8 字节 rect 整体溢出到栈，
+    // 之后依次是 colorst、flag、font。rect 位于 stackArgs[0..1]。
+    const rectWord0 = context.arg(4);
+    const rectWord1 = context.arg(5);
+    const rect = {
+      x: rectWord0 & 0xffff,
+      y: (rectWord0 >>> 16) & 0xffff,
+      w: rectWord1 & 0xffff,
+      h: (rectWord1 >>> 16) & 0xffff,
+    };
+    const colorWord = context.arg(6);
+    const flag = context.arg(7) | 0;
+    const unicode = (flag & 1) !== 0;
+    const autoNewline = (flag & 2) !== 0;
+    const color = packRgb565(
+      colorWord & 0xff,
+      (colorWord >>> 8) & 0xff,
+      (colorWord >>> 16) & 0xff,
+    );
+    const codes = this.#readTextCodes(address, unicode);
+    const clip = {
+      left: Math.max(0, x),
+      top: Math.max(0, y),
+      right: Math.min(this.#width, x + rect.w),
+      bottom: Math.min(this.#height, y + rect.h),
+    };
+    const bytesPerCharacter = unicode ? 2 : 1;
+    let cursorX = x;
+    let cursorY = y;
+    let lineHeight = 0;
+    let endCharacter = 0;
+    for (let index = 0; index < codes.length; index += 1) {
+      const character = codes[index]!;
+      if (!autoNewline && (cursorX > x + rect.w || character === 0x0a)) break;
+      const glyph = this.#glyphFor(character);
+      if (
+        autoNewline &&
+        (cursorX + glyph.width > x + rect.w || character === 0x0a)
+      ) {
+        if (cursorY + lineHeight < y + rect.h) {
+          endCharacter = index * bytesPerCharacter;
+        }
+        cursorX = x;
+        cursorY += lineHeight + 2;
+        lineHeight = 0;
+        if (cursorY > y + rect.h) break;
+        if (character === 0x0a) continue;
+      } else if (cursorX + glyph.width > x + rect.w) {
+        endCharacter = index * bytesPerCharacter;
+      }
+      if (character !== 0x0a && character !== 0x0d) {
+        this.#drawGlyph(cursorX, cursorY, glyph, color, clip);
+        lineHeight = Math.max(lineHeight, glyph.height);
+      }
+      cursorX += glyph.width;
+    }
+    return endCharacter;
+  }
+
+  #effectSetCon(context: RealSlotContext): number {
+    const x = toInt16(context.arg(0));
+    const y = toInt16(context.arg(1));
+    const width = toInt16(context.arg(2));
+    const height = toInt16(context.arg(3));
+    const redScale = toInt16(context.arg(4));
+    const greenScale = toInt16(context.arg(5));
+    const blueScale = toInt16(context.arg(6));
+    const left = Math.max(0, x);
+    const top = Math.max(0, y);
+    const right = Math.min(this.#width, x + width);
+    const bottom = Math.min(this.#height, y + height);
+    if (left >= right || top >= bottom) return 0;
+    for (let row = top; row < bottom; row += 1) {
+      for (let column = left; column < right; column += 1) {
+        const color = this.#readFramebufferPixel(column, row);
+        const next =
+          ((((color & 0xf800) * redScale) >> 8) & 0xf800) |
+          ((((color & 0x07e0) * greenScale) >> 8) & 0x07e0) |
+          ((((color & 0x001f) * blueScale) >> 8) & 0x001f);
+        this.#writeFramebufferPixel(column, row, next & 0xffff);
+      }
+    }
+    return 0;
+  }
+
+  #fillFramebuffer(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    color: number,
+  ): void {
+    if (width <= 0 || height <= 0) return;
+    const left = Math.max(0, x);
+    const top = Math.max(0, y);
+    const right = Math.min(this.#width, x + width);
+    const bottom = Math.min(this.#height, y + height);
+    if (left >= right || top >= bottom) return;
+    const pixels = new Uint16Array((right - left) * (bottom - top));
+    pixels.fill(color & 0xffff);
+    this.#writeFramebufferRegion(left, top, right - left, bottom - top, pixels);
+  }
+
+  #markFramebufferRect(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): void {
+    if (width <= 0 || height <= 0) return;
+    const x0 = Math.max(0, x);
+    const y0 = Math.max(0, y);
+    const x1 = Math.min(this.#width - 1, x + width - 1);
+    const y1 = Math.min(this.#height - 1, y + height - 1);
+    if (x0 > x1 || y0 > y1) return;
+    if (this.#dirtyFramebuffer === undefined) {
+      this.#dirtyFramebuffer = { x0, y0, x1, y1 };
+      return;
+    }
+    const dirty = this.#dirtyFramebuffer;
+    dirty.x0 = Math.min(dirty.x0, x0);
+    dirty.y0 = Math.min(dirty.y0, y0);
+    dirty.x1 = Math.max(dirty.x1, x1);
+    dirty.y1 = Math.max(dirty.y1, y1);
+  }
+
+  #writeFramebufferPixel(x: number, y: number, color: number): void {
+    if (x < 0 || y < 0 || x >= this.#width || y >= this.#height) return;
+    const address = FRAMEBUFFER_START + (y * this.#width + x) * 2;
+    this.#writeGuestPixel(address, color);
+    this.#markFramebufferRect(x, y, 1, 1);
+  }
+
+  #readFramebufferPixel(x: number, y: number): number {
+    return this.#readGuestPixel(FRAMEBUFFER_START + (y * this.#width + x) * 2);
+  }
+
+  #writeGuestPixel(address: number, color: number): void {
+    const bytes = new Uint8Array(2);
+    bytes[0] = color & 0xff;
+    bytes[1] = (color >>> 8) & 0xff;
+    this.writeBytes(address >>> 0, bytes);
+  }
+
+  #readGuestPixel(address: number): number {
+    const bytes = this.readBytes(address >>> 0, 2);
+    return (bytes[0]! | (bytes[1]! << 8)) & 0xffff;
+  }
+
+  #writeFramebufferRegion(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    pixels: Uint16Array,
+  ): void {
+    if (width <= 0 || height <= 0) return;
+    if (pixels.length < width * height) {
+      throw new RealExtError("显存写入像素数量不足", "PROTOCOL");
+    }
+    if (x === 0 && width === this.#width) {
+      const bytes = new Uint8Array(width * height * 2);
+      const view = new DataView(bytes.buffer);
+      for (let index = 0; index < width * height; index += 1) {
+        view.setUint16(index * 2, pixels[index]!, true);
+      }
+      this.writeBytes(
+        (FRAMEBUFFER_START + y * this.#width * 2) >>> 0,
+        bytes,
+      );
+    } else {
+      const rowBytes = new Uint8Array(width * 2);
+      const rowView = new DataView(rowBytes.buffer);
+      for (let row = 0; row < height; row += 1) {
+        for (let column = 0; column < width; column += 1) {
+          rowView.setUint16(
+            column * 2,
+            pixels[row * width + column]!,
+            true,
+          );
+        }
+        this.writeBytes(
+          (FRAMEBUFFER_START + ((y + row) * this.#width + x) * 2) >>> 0,
+          rowBytes,
+        );
+      }
+    }
+    this.#markFramebufferRect(x, y, width, height);
+  }
+
+  #blitBitmap(
+    source: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    rop: number,
+    transparent: number,
+    sourceX: number,
+    sourceY: number,
+    sourceWidth: number,
+  ): void {
+    if (width === 0 || height === 0) return;
+    const left = Math.max(0, x);
+    const top = Math.max(0, y);
+    const right = Math.min(this.#width, x + width);
+    const bottom = Math.min(this.#height, y + height);
+    if (left >= right || top >= bottom) return;
+    const regionWidth = right - left;
+    const regionHeight = bottom - top;
+    if (rop > 0x400) {
+      this.#blitIndexedBitmap(
+        source,
+        x,
+        y,
+        width,
+        height,
+        rop,
+        transparent,
+        left,
+        top,
+        right,
+        bottom,
+      );
+      return;
+    }
+    const stride = sourceWidth > 0 ? sourceWidth : width;
+    const region = new Uint16Array(regionWidth * regionHeight);
+    for (let row = 0; row < regionHeight; row += 1) {
+      const sourceRow = sourceY + (top + row - y);
+      if (sourceRow < 0) {
+        continue;
+      }
+      const sourceColumn = sourceX + (left - x);
+      if (sourceColumn < 0 || sourceColumn + regionWidth > stride) {
+        continue;
+      }
+      const bytes = this.readBytes(
+        (source + (sourceRow * stride + sourceColumn) * 2) >>> 0,
+        regionWidth * 2,
+      );
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let column = 0; column < regionWidth; column += 1) {
+        region[row * regionWidth + column] = view.getUint16(column * 2, true);
+      }
+    }
+    const needsDestination = rop !== 2;
+    const destination = needsDestination
+      ? new Uint16Array(regionWidth * regionHeight)
+      : undefined;
+    if (destination !== undefined) {
+      // 每行按屏幕宽度可能不连续，逐行读取更稳妥。
+      for (let row = 0; row < regionHeight; row += 1) {
+        const rowBytes = this.readBytes(
+          (FRAMEBUFFER_START + ((top + row) * this.#width + left) * 2) >>> 0,
+          regionWidth * 2,
+        );
+        const rowView = new DataView(
+          rowBytes.buffer,
+          rowBytes.byteOffset,
+          rowBytes.byteLength,
+        );
+        for (let column = 0; column < regionWidth; column += 1) {
+          destination[row * regionWidth + column] = rowView.getUint16(
+            column * 2,
+            true,
+          );
+        }
+      }
+    }
+    for (let index = 0; index < region.length; index += 1) {
+      const pixel = region[index]!;
+      switch (rop) {
+        case 0:
+          region[index] = (pixel | destination![index]!) & 0xffff;
+          break;
+        case 1:
+          region[index] = (pixel ^ destination![index]!) & 0xffff;
+          break;
+        case 2:
+          break;
+        case 3:
+          region[index] = (~pixel) & 0xffff;
+          break;
+        case 4:
+          region[index] = ((~pixel) | destination![index]!) & 0xffff;
+          break;
+        case 5:
+          region[index] = ((~pixel) & destination![index]!) & 0xffff;
+          break;
+        case 6:
+          if (pixel === transparent) {
+            region[index] = destination![index]!;
+          }
+          break;
+        case 7:
+          region[index] = (pixel & destination![index]!) & 0xffff;
+          break;
+        case 8:
+          if (pixel !== transparent) {
+            region[index] = this.#grayscale565(pixel);
+          } else {
+            region[index] = destination?.[index] ?? 0;
+          }
+          break;
+        case 9:
+          if (pixel !== transparent) {
+            region[index] = (~pixel) & 0xffff;
+          } else {
+            region[index] = destination?.[index] ?? 0;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+    this.#writeFramebufferRegion(left, top, regionWidth, regionHeight, region);
+  }
+
+  #blitIndexedBitmap(
+    source: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    rop: number,
+    transparent: number,
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ): void {
+    const bitmapRop = rop & 0x3ff;
+    if (bitmapRop !== 2 && bitmapRop !== 6) return;
+    const flags = rop >>> 11;
+    const mode = flags & 0x3;
+    const flip = (flags & 0x4) !== 0;
+    for (let dy = top; dy < bottom; dy += 1) {
+      for (let dx = left; dx < right; dx += 1) {
+        let sourceRow: number;
+        let sourceColumn: number;
+        switch (mode) {
+          case 0:
+            sourceRow = flip ? height - 1 - (dy - y) : dy - y;
+            sourceColumn = dx - x;
+            break;
+          case 1:
+            sourceRow = flip ? height - 1 - (dx - x) : dx - x;
+            sourceColumn = flip ? width - 1 - (dy - y) : width - 1 - (dy - y);
+            break;
+          case 2:
+            sourceRow = flip ? dy - y : height - 1 - (dy - y);
+            sourceColumn = width - 1 - (dx - x);
+            break;
+          default:
+            sourceRow = flip ? dx - x : height - 1 - (dx - x);
+            sourceColumn = dy - y;
+            break;
+        }
+        if (
+          sourceRow < 0 ||
+          sourceRow >= height ||
+          sourceColumn < 0 ||
+          sourceColumn >= width
+        ) {
+          continue;
+        }
+        const pixel = this.#readGuestPixel(
+          source + (sourceRow * width + sourceColumn) * 2,
+        );
+        if (bitmapRop === 6 && pixel === transparent) continue;
+        this.#writeFramebufferPixel(dx, dy, pixel);
+      }
+    }
+  }
+
+  #grayscale565(pixel: number): number {
+    const { red, green, blue } = unpackRgb565(pixel);
+    const value = Math.round(0.299 * red + 0.587 * green + 0.114 * blue);
+    return packRgb565(value, value, value);
   }
 
   #getDatetime(context: RealSlotContext): number {
@@ -1911,18 +2828,12 @@ export class RealExtRuntime
       }
       return pointer;
     }
-    const cached = this.#filePointerCache.get(name);
-    if (cached !== undefined) {
-      if (lengthPointer !== 0) this.writeU32(lengthPointer, cached.length);
-      return cached.pointer;
-    }
     const data = this.#readFileData(name);
     if (data === undefined) {
       if (lengthPointer !== 0) this.writeU32(lengthPointer, 0);
       return 0;
     }
     const pointer = this.register(data);
-    this.#filePointerCache.set(name, { pointer, length: data.length });
     if (lengthPointer !== 0) this.writeU32(lengthPointer, data.length);
     return pointer;
   }
@@ -1946,6 +2857,12 @@ export class RealExtRuntime
     switch (code) {
       case 1:
         return this.#clock() | 0;
+      case 2:
+        this.#eventFunction = input >>> 0;
+        return 0;
+      case 3:
+        this.#timerFunction = input >>> 0;
+        return 0;
       case 7:
         return input;
       case 100:
@@ -2061,6 +2978,10 @@ function positiveInteger(value: number | undefined, fallback: number): number {
     throw new RangeError(`需要正整数，实际为 ${String(value)}`);
   }
   return value;
+}
+
+function toInt16(value: number): number {
+  return (value << 16) >> 16;
 }
 
 function compareBytes(left: Uint8Array, right: Uint8Array): number {

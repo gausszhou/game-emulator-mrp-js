@@ -1,5 +1,9 @@
 # 真实 `.ext` 150 槽 ABI 运行时与 Lua 会话接入
 
+> 后续修订：真实图形 / 输入槽与 Web 显存 / 输入桥接已由 [ADR-0014](./0014-real-ext-graphics-input-bridge.md)
+> 接入；本文中“真实绘制 / 输入 / 音频槽多为占位、Web 仍看到空闲帧缓冲”的表述代表
+> 当时边界，音频 / 网络 / Lua C API 内部表等缺口仍沿用本文记录。
+
 ## Status
 
 accepted（修订 ADR-0011 / ADR-0012 中「真实样本仍被 `UNSUPPORTED_START_MR` 阻塞」的现状说明）

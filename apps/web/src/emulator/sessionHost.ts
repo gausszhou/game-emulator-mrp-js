@@ -17,6 +17,7 @@ import {
   type MrpFrameResult,
   type NetworkDriver,
   type MrpSessionOptions,
+  type RealExtGlyphProvider,
 } from "@gausszhou/mrp";
 import { BrowserNetworkDriver } from "./networkDriver.ts";
 import type {
@@ -42,6 +43,8 @@ export interface SessionWorkerHostOptions {
   ) => Promise<MrpSession>;
   /** 测试 / 扩展可注入网络驱动工厂；默认浏览器 WebSocket 驱动。 */
   readonly createNetworkDriver?: () => NetworkDriver;
+  /** 真实 ABI 的可选字形提供者；Worker 中由 OffscreenCanvas 生成。 */
+  readonly glyphProvider?: RealExtGlyphProvider;
 }
 
 function pixelsOf(session: MrpSession): PixelsPayload {
@@ -90,6 +93,7 @@ export class SessionWorkerHost {
     options: MrpSessionOptions,
   ) => Promise<MrpSession>;
   readonly #createNetworkDriver: () => NetworkDriver;
+  readonly #glyphProvider: RealExtGlyphProvider | undefined;
   #session: MrpSession | undefined;
   #disposed = false;
   #audioEnabled = true;
@@ -100,6 +104,7 @@ export class SessionWorkerHost {
     this.#createSession = options.createSession ?? MrpSession.create;
     this.#createNetworkDriver =
       options.createNetworkDriver ?? (() => new BrowserNetworkDriver());
+    this.#glyphProvider = options.glyphProvider;
     this.#audioSink = {
       play: (samples, format: AudioFormat) => {
         if (!this.#audioEnabled) return;
@@ -229,6 +234,9 @@ export class SessionWorkerHost {
       ...(options?.height !== undefined ? { height: options.height } : {}),
       networkDriver: this.#createNetworkDriver(),
       audio: this.#audioSink,
+      ...(this.#glyphProvider !== undefined
+        ? { extGlyphProvider: this.#glyphProvider }
+        : {}),
     });
     this.#session = session;
     const info: LoadedInfo = {

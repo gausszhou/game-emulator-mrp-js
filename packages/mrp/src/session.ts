@@ -60,6 +60,7 @@ import {
 import { ApiTracer, type ApiTraceReport } from "./apiTracer.ts";
 import { LuaBudgetError } from "./lua/value.ts";
 import { LuaSessionBackend, type LuaSessionDiagnostics } from "./lua/sessionBackend.ts";
+import type { RealExtGlyphProvider } from "./realExt.ts";
 
 /** 会话状态机。 */
 export type SessionState = "ready" | "running" | "paused" | "stopped" | "faulted";
@@ -164,6 +165,8 @@ export interface MrpSessionOptions {
   readonly audio?: AudioSink;
   readonly audioRingCapacityBytes?: number;
   readonly font?: BitmapFont | GlyphResolver;
+  /** 真实 ABI 的可选字形提供者（Web 宿主可用浏览器字体生成点阵字）。 */
+  readonly extGlyphProvider?: RealExtGlyphProvider;
   readonly width?: number;
   readonly height?: number;
   readonly vfs?: VirtualFileSystem;
@@ -526,6 +529,9 @@ export class MrpSession {
           diagnosticsLimit:
             options.diagnosticsLimit ?? DEFAULT_DIAGNOSTICS_LIMIT,
           onApiRecord: (record) => tracer.record(record),
+          ...(options.extGlyphProvider !== undefined
+            ? { glyphProvider: options.extGlyphProvider }
+            : {}),
         });
       } else {
         const main = await loader.loadMain();
@@ -1008,8 +1014,27 @@ export class MrpSession {
     }
     this.#lastFrameAt = this.clock.now();
     this.#state = "running";
+    this.#syncLuaFramebuffer();
     this.runtime.framebuffer.takeCommittedRegion();
     if (this.#autoDrive) this.startDriving();
+  }
+
+  /** 把真实扩展的显存改动复制到会话显存镜像，供两条路径共用 Web 输出。 */
+  #syncLuaFramebuffer(): DirtyRegion | undefined {
+    const lua = this.#lua;
+    if (lua === undefined) return undefined;
+    const update = lua.takeFramebufferUpdate();
+    if (update === undefined) return undefined;
+    const framebuffer = this.runtime.framebuffer;
+    framebuffer.blitRgb565(
+      update.x,
+      update.y,
+      update.width,
+      update.height,
+      update.pixels,
+    );
+    framebuffer.flush();
+    return framebuffer.takeCommittedRegion();
   }
 
   #stepLua(timestamp: number, deltaMs: number, frame: number): MrpFrameResult {
@@ -1021,9 +1046,10 @@ export class MrpSession {
       });
     }
     const pending = this.#inputQueue.splice(0);
-    const inputs: InputDispatchResult[] = pending.map((event) => ({ event, outcome: null }));
+    const inputs: InputDispatchResult[] = [];
     let firmwareTimer = false;
     let extensionTimer = false;
+    let fault: SessionFault | undefined;
     try {
       const result = lua.poll(timestamp);
       firmwareTimer = result.firmwareTimer;
@@ -1031,25 +1057,64 @@ export class MrpSession {
     } catch (error) {
       if (lua.exited) {
         this.#state = "stopped";
+        inputs.push(...pending.map((event) => ({ event, outcome: null })));
+        const dirtyRegion = this.#syncLuaFramebuffer();
         return this.#luaFrame(frame, timestamp, deltaMs, {
           firmwareTimer,
           extensionTimer,
           inputs,
+          dirtyRegion,
         });
       }
       this.#recordLuaError(error);
+      inputs.push(...pending.map((event) => ({ event, outcome: null })));
+      const dirtyRegion = this.#syncLuaFramebuffer();
       return this.#luaFrame(frame, timestamp, deltaMs, {
         firmwareTimer,
         extensionTimer,
         inputs,
+        dirtyRegion,
         fault: this.#fault,
       });
     }
+    for (let index = 0; index < pending.length; index += 1) {
+      const event = pending[index]!;
+      if (this.#state !== "running") {
+        inputs.push({ event, outcome: null });
+        continue;
+      }
+      try {
+        const call = lua.dispatchInput(event);
+        inputs.push({
+          event,
+          outcome:
+            call === null
+              ? null
+              : { status: "completed", result: call.returnValue >>> 0 },
+        });
+      } catch (error) {
+        inputs.push({ event, outcome: null });
+        if (lua.exited) {
+          this.#state = "stopped";
+        } else {
+          this.#recordLuaError(error);
+          fault = this.#fault;
+        }
+        for (let rest = index + 1; rest < pending.length; rest += 1) {
+          inputs.push({ event: pending[rest]!, outcome: null });
+        }
+        break;
+      }
+      if (lua.exited) this.#state = "stopped";
+    }
     if (lua.exited) this.#state = "stopped";
+    const dirtyRegion = this.#syncLuaFramebuffer();
     return this.#luaFrame(frame, timestamp, deltaMs, {
       firmwareTimer,
       extensionTimer,
       inputs,
+      dirtyRegion,
+      ...(fault !== undefined ? { fault } : {}),
     });
   }
 
@@ -1062,6 +1127,7 @@ export class MrpSession {
       readonly extensionTimer: boolean;
       readonly inputs?: readonly InputDispatchResult[];
       readonly fault?: SessionFault;
+      readonly dirtyRegion?: DirtyRegion;
     },
   ): MrpFrameResult {
     return {
@@ -1073,7 +1139,7 @@ export class MrpSession {
       queuedEvents: [],
       networkPolled: false,
       networkEvents: [],
-      dirtyRegion: undefined,
+      dirtyRegion: options.dirtyRegion,
       audioBytes: 0,
       budgetExceeded: options.fault?.kind === "budget",
       ...(options.fault !== undefined ? { fault: options.fault } : {}),
