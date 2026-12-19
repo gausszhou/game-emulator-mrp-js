@@ -4,10 +4,11 @@
 
 设计核心不是"仿真硬件"，而是**虚拟内存管理 + 双向 ABI 桥接 + Mythroad 运行时重构**：指令执行复用 Unicorn Engine 的 Wasm 构建，模拟器主体通过 Emscripten 编译为 Wasm 在浏览器中运行。
 
-> **当前状态：阶段 0–1 已完成。** workspace 六包骨架、CI、Unicorn 2.1.4 ARM
-> 单架构 Wasm（随仓库分发，见 [ADR-0003](./docs/adr/0003-vendored-unicorn-wasm.md)）
-> 与 CPU 后端封装已落地；Node 单测与浏览器页面自检均可执行 ARM / Thumb 用例并验证
-> 指令预算中断与恢复。后续阶段按 [ROADMAP.md](./ROADMAP.md) 推进（阶段 2–9 待办）。
+> **当前状态：阶段 0–2 已完成。** workspace 六包骨架、CI、Unicorn 2.1.4 ARM
+> 单架构 Wasm（随仓库分发，见 [ADR-0003](./docs/adr/0003-vendored-unicorn-wasm.md)）、
+> CPU 后端封装，以及 `@gausszhou/mrp-core` 的 MRP 虚拟内存布局、双向 ABI 桥接、
+> 重入事件队列与寄存器快照诊断已落地；Node 单测与浏览器页面自检全部通过。
+> 后续阶段按 [ROADMAP.md](./ROADMAP.md) 推进（阶段 3–9 待办）。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）
 > - 工程采用 pnpm workspace 分包管理（[ADR-0002](./docs/adr/0002-pnpm-workspace-packages.md)）
@@ -43,6 +44,9 @@
 - **CPU 后端**：当前固定 **Unicorn Engine 2.1.4** 的 ARM 单架构产物
   （`packages/unicorn/vendor`），指令中断使用指令数预算；API 与注意事项见
   [packages/unicorn/README.md](./packages/unicorn/README.md)。
+- **虚拟内存与 ABI 桥接**：`packages/core` 提供 `AbiBridge`（函数签名注册、AAPCS
+  参数解码、跳板分发、重入保护与事件队列、`GuestFaultError` 寄存器快照）；详见
+  [packages/core/README.md](./packages/core/README.md)。
 - **Host → Guest**：保存现场、注入参数、LR 指向哨兵地址 `0x0001_FFFF`，回调返回命中哨兵即停止本轮执行；同一时刻仅允许一层重入，其余事件排队。
 - **虚拟内存**：零页不映射用于捕获空指针；代码与 `.ext` 区 RWX；独立 RGB565 显存区；堆区与向下增长栈区。
 - **主循环**：由 `requestAnimationFrame` 驱动（约 60 FPS），处理定时器、网络、输入与显存提交。
