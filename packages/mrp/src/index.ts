@@ -6,7 +6,7 @@
  * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
  *
  * 本包负责装配 runtime / core / pal 并向下逐级再导出所需类型，
- * 对外提供 MrpSession 等稳定入口。
+ * 对外提供 MrpSession 等稳定入口。阶段 1 先再导出 core 暴露的 CPU 基元。
  */
 
-export {};
+export * from "@gausszhou/mrp-core";

@@ -106,3 +106,55 @@ code {
   color: #8b949e;
   font-size: 0.8rem;
 }
+
+.smoke {
+  margin: 0 0 2rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid rgba(47, 129, 247, 0.35);
+  border-radius: 10px;
+  background: rgba(13, 17, 23, 0.6);
+}
+
+.smoke h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.smoke-pending,
+.smoke-version {
+  margin: 0 0 0.5rem;
+  color: #9da7b3;
+  font-size: 0.85rem;
+}
+
+.smoke-error,
+.fail {
+  color: #ff7b72;
+}
+
+.ok {
+  color: #7ee787;
+}
+
+.smoke-cases {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+
+.smoke-cases li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+}
+
+.smoke-cases code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  opacity: 0.8;
+}

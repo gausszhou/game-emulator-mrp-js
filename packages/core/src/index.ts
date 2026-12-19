@@ -6,7 +6,37 @@
  * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
  *
  * 本包负责虚拟内存分区、跳板分发表、AAPCS 参数解码、重入保护与模块加载，
- * 不依赖任何具体宿主。
+ * 不依赖任何具体宿主。阶段 1 先向下再导出 CPU 后端基元，供上层装配使用。
  */
 
-export {};
+export {
+  ARM_REGISTER_NAMES,
+  ARM_REGISTERS,
+  CPSR_THUMB_BIT,
+  MEMORY_PERMISSION,
+  PAGE_SIZE,
+  UNICORN_ERR,
+  UnicornCpu,
+  UnicornError,
+  getUnicornVersion,
+  isThumbAddress,
+  loadUnicornModule,
+  normalizeCodeAddress,
+  parseUnicornVersion,
+  toThumbAddress,
+  wrapNativeError,
+} from "@gausszhou/mrp-unicorn";
+export type {
+  ArmMode,
+  ArmRegister,
+  CodeHookCallback,
+  CodeHookHandle,
+  CodeHookOptions,
+  CpuOptions,
+  EmuStartOptions,
+  ExecutionResult,
+  ExecutionStopReason,
+  MemoryPermission,
+  MemoryRegion,
+  UnicornVersion,
+} from "@gausszhou/mrp-unicorn";
