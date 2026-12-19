@@ -43,5 +43,8 @@ export type {
 
 export * from "./abi.ts";
 export * from "./bridge.ts";
+export * from "./crc32.ts";
 export * from "./diagnostics.ts";
+export * from "./gzip.ts";
 export * from "./memory.ts";
+export * from "./vfs.ts";
