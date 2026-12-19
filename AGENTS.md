@@ -6,13 +6,14 @@
 
 用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
 
-**当前状态：阶段 0–7 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化已落地；真实商业样本的 `start.mr` 为 Lua 字节码，尚未实现 Lua VM / 固件运行层（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）；阶段 9 待办。
+**当前状态：阶段 0–7 与 9 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化，以及契约 / golden / 许可证头 / 畸形输入测试、CI 与 Pages 部署、`NOTICE` 与扩展边界文档已落地；真实商业样本的 `start.mr` 为 Lua 字节码，尚未实现 Lua VM / 固件运行层（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
 
 ## 必读文档与决策
 
 - 架构基线：`DESIGN_ARCH.md`
-- 路线图与验收：`ROADMAP.md`（阶段 0–7 已完成，阶段 8 部分完成，阶段 9 待办）
+- 路线图与验收：`ROADMAP.md`（阶段 0–7 与 9 已完成，阶段 8 部分完成）
 - 兼容性现状：`COMPATIBILITY.md`（真实样本只放在 `.tmp/`，不提交）
+- 后续扩展评估：`docs/EXTENSIONS.md`（闭源插件隔离边界、API 覆盖优先级）
 - 已接受决策：
   - [ADR-0001](docs/adr/0001-web-only-host.md)：仅支持 Web 浏览器，不支持 iOS / Android / SDL2 桌面
   - [ADR-0002](docs/adr/0002-pnpm-workspace-packages.md)：pnpm workspace 六包分包与依赖方向
@@ -23,6 +24,7 @@
   - [ADR-0007](docs/adr/0007-web-host-canvas-worker.md)：Web 宿主：Worker 会话协议与帧像素转移、Canvas 呈现、输入映射、样本库与 Pages 部署
   - [ADR-0008](docs/adr/0008-async-network-and-web-audio.md)：异步网络事件与错误码、浏览器 WebSocket 驱动、Web Audio / AudioWorklet 输出与离线降级
   - [ADR-0009](docs/adr/0009-real-sample-compatibility-and-baseline.md)：真实样本 start.mr Lua 字节码发现、黑盒 API 追踪器、性能基线与显存回写优化
+  - [ADR-0010](docs/adr/0010-release-engineering-and-safety-guards.md)：契约 / golden / 畸形输入 / 许可证头测试、gzip 输出上限、NOTICE 与 CI / Pages 发布护栏
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界

@@ -93,6 +93,8 @@ bridge.close();
   按块流式解压（`DecompressionStream("gzip")`，默认 16 KiB 分块）；
   `readEntryRaw(name)`：读取原始（未解压）字节；
 - `inspectMrp(bytes)` / `formatMrpDiagnostics(diag)`：只解析不执行的结构诊断；
+- `gunzipStream(data, { chunkSize?, maxOutputBytes? })`：流式解压，默认输出上限
+  64 MiB（`DEFAULT_GZIP_MAX_OUTPUT_BYTES`），超限抛 `RangeError` 防止 gzip 炸弹；
 - `extractMrpToVfs(pkg, vfs, { decompress? })`：把条目解包到 VFS；
 - 格式错误统一抛出 `MrpFormatError`（带 `code`），畸形输入不会越界。
 

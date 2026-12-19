@@ -237,6 +237,23 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   2400 次 flush 基准下 flush 均值约 0.071 → 0.042 ms（约 −42%），每帧 step 均值约
   0.353 → 0.334 ms。
 
+**阶段 9 落地实现（工程化、发布与安全）**（见 [ADR-0010](./adr/0010-release-engineering-and-safety-guards.md) 与 [docs/EXTENSIONS.md](./docs/EXTENSIONS.md)）：
+
+- **测试护栏**：`packages/runtime/test/abiContract.test.ts` 固定 33 个 HLE API 的顺序 /
+  地址 / 参数 / 返回类型；`test/goldenSamples.test.ts` 对 `hello.mrp` 与 `bench.mrp`
+  帧缓冲做 SHA-256 golden；`test/malformed.test.ts` 覆盖随机字节、截断、翻转、损坏
+  gzip 与畸形 `.ext`；`test/licenseHeaders.test.ts` 守卫全仓 GPLv2 源文件声明头；
+  `test/releaseConfig.test.ts` 守卫 CI / Pages 工作流与 NOTICE / README；
+- **安全上限**：`gunzipStream` 新增 `maxOutputBytes`（默认 64 MiB，超限抛 `RangeError`
+  并取消流），`MrpPackage.readEntry` 包装为 `MrpFormatError("BAD_GZIP")`；与零页不映射、
+  指令预算、事件 / Socket / 样本库上限共同形成防御；
+- **合规**：补齐 `env.d.ts` / `style.css` / `vitest.config.ts` 的 GPLv2 声明；`NOTICE`
+  增补 Vue 3.5.48 MIT 许可、开发工具清单与源文件声明规范；
+- **CI / 发布**：`ci.yml`（install / vendor:check / typecheck / test / build /
+  build:pages）与 `deploy.yml`（Pages 权限、concurrency、构建校验、upload + deploy）；
+- **扩展边界**：`docs/EXTENSIONS.md` 记录闭源插件的 GPLv2 风险与 Worker / 消息白名单
+  隔离方案、API 覆盖优先级与「追加 API 表尾」纪律。
+
 ---
 
 ## 8. 工程落地与防踩坑

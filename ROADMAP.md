@@ -3,10 +3,11 @@
 本路线图描述 MRP（Mythroad Runtime Platform）模拟器从工程骨架到「在浏览器中运行真实功能机 MRP 应用」的分阶段目标。
 每个阶段以「可自动验证的验收物」为完成标准，避免只堆代码而没有可验证成果。
 
-> 当前进度：**阶段 0–7 已完成；阶段 8 部分完成**（黑盒 API 追踪器、COMPATIBILITY.md、
-> 性能基线工具与显存回写优化已完成；真实商业样本 `start.mr` 为 Mythroad Lua 字节码，
+> 当前进度：**阶段 0–7 与阶段 9 已完成；阶段 8 部分完成**（阶段 8 的追踪器、兼容性文档、
+> 性能基线与显存回写优化已完成；真实商业样本 `start.mr` 为 Mythroad Lua 字节码，
 > 当前 ARM-only 运行时无法启动真实应用，见 [COMPATIBILITY.md](./COMPATIBILITY.md) 与
-> ADR-0009）。阶段 9 待办。
+> ADR-0009）。阶段 9 的测试基础设施、CI/Pages 发布流水线、NOTICE / GPLv2 规范、
+> 畸形输入安全上限与扩展评估已完成。
 > 架构基线见 [DESIGN_ARCH.md](./DESIGN_ARCH.md)，首批决策见
 > [ADR-0001](docs/adr/0001-web-only-host.md)（仅支持 Web）、[ADR-0002](docs/adr/0002-pnpm-workspace-packages.md)（pnpm workspace 分包）。
 
@@ -237,12 +238,12 @@ pal / unicorn ──▶ （零依赖）
 
 ## 阶段 9：工程化与发布（规模 M）
 
-- [ ] **P0** 扩展单元测试、ABI 契约测试与合成样本 golden 测试
-- [ ] **P0** CI 流水线：install / typecheck / test / build / Pages 部署
-- [ ] **P1** `NOTICE` 第三方组件清单与 GPLv2 源文件声明规范
-- [ ] **P1** 各包 `README.md` 与 API 示例
-- [ ] **P1** 安全与稳定性：异常输入（畸形 `.mrp`/`.ext`）不崩溃、不越界、有上限
-- [ ] **P2** 后续扩展评估：闭源插件隔离边界、更多平台 API 覆盖
+- [x] **P0** 扩展单元测试、ABI 契约测试与合成样本 golden 测试
+- [x] **P0** CI 流水线：install / typecheck / test / build / Pages 部署
+- [x] **P1** `NOTICE` 第三方组件清单与 GPLv2 源文件声明规范
+- [x] **P1** 各包 `README.md` 与 API 示例
+- [x] **P1** 安全与稳定性：异常输入（畸形 `.mrp`/`.ext`）不崩溃、不越界、有上限
+- [x] **P2** 后续扩展评估：闭源插件隔离边界、更多平台 API 覆盖
 
 **验收**：CI 全绿；发布产物可在浏览器加载并运行内置合成演示，许可证与第三方声明齐全。
 
@@ -261,7 +262,7 @@ pal / unicorn ──▶ （零依赖）
 | M6 | Web 宿主可玩 MVP（Canvas + 输入 + 文件） | 阶段 6 | L | 已完成 |
 | M7 | 网络状态机 + Web Audio 完整接入 | 阶段 7 | M | 已完成 |
 | M8 | 真实样本兼容、追踪器、性能基线 | 阶段 8 | L | 部分完成（真实样本受 start.mr Lua 字节码限制） |
-| M9 | 发布、文档、安全、合规收尾 | 阶段 9 | M | 未开始 |
+| M9 | 发布、文档、安全、合规收尾 | 阶段 9 | M | 已完成 |
 
 ---
 
