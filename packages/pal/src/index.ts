@@ -9,4 +9,6 @@
  * Surface / AudioSink / Clock / InputSource / NetworkSink 等契约。
  */
 
+export type { AudioFormat, AudioSink } from "./audio.ts";
+export type { Clock } from "./clock.ts";
 export type { SandboxStorage } from "./storage.ts";
