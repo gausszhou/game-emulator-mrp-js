@@ -634,5 +634,14 @@ export class MrpRuntime {
         return NET_ERROR.INVALID_SOCKET;
       }
     });
+    this.#define("mr_getSocketError", ["i32"], "i32", (_context, socketId) => {
+      try {
+        return this.network.getLastError(socketId);
+      } catch (error) {
+        return error instanceof NetworkError
+          ? error.code
+          : NET_ERROR.INVALID_ARGUMENT;
+      }
+    });
   }
 }

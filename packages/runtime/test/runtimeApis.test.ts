@@ -242,6 +242,34 @@ describe("HLE 运行时：网络 API", () => {
       );
     });
   });
+
+  it("mr_getSocketError 返回连接错误码，未知 Socket 返回 INVALID_SOCKET", async () => {
+    await withRuntime({}, (bridge, runtime) => {
+      const program = new ArmProgramBuilder(CODE_START);
+      program.callWithArgs("mr_socket", [1, 6]);
+      program.callWithArgs("mr_connect", [1, 0xc0a8_0101, 8080, 0]);
+      program.callWithArgs("mr_getSocketError", [1]); // 尚未失败 → 0
+      program.callWithArgs("mr_getSocketError", [99]); // 未知 Socket
+      const main = installProgram(bridge, program);
+      expect(main.run().reason).toBe("until");
+      expect(bridge.recentCalls.slice(-4).map((call) => call.result)).toEqual([
+        1,
+        0,
+        0,
+        NET_ERROR.INVALID_SOCKET >>> 0,
+      ]);
+      expect(runtime.network.completeConnect(1, false, NET_ERROR.TIMEOUT)).toBe(
+        true,
+      );
+      const second = new ArmProgramBuilder(AUX);
+      second.callWithArgs("mr_getSocketError", [1]);
+      const run = installProgram(bridge, second);
+      expect(run.run().reason).toBe("until");
+      expect(bridge.recentCalls.at(-1)?.result).toBe(
+        NET_ERROR.TIMEOUT >>> 0,
+      );
+    });
+  });
 });
 
 describe("HLE 运行时：构造函数与 dispose", () => {

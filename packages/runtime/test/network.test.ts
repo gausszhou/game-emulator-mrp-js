@@ -9,10 +9,12 @@
 import { describe, expect, it } from "vitest";
 import {
   NET_ERROR,
+  NETWORK_EVENT_KIND,
   NetworkError,
   NetworkStateMachine,
   SOCKET_STATE,
   type NetworkDriver,
+  type NetworkHost,
 } from "../src/index.ts";
 
 class FakeDriver implements NetworkDriver {
@@ -52,6 +54,7 @@ describe("网络状态机：连接生命周期", () => {
         rxAvailable: 0,
         txAvailable: 0,
         rxDroppedBytes: 0,
+        lastError: 0,
       },
     ]);
 
@@ -213,5 +216,138 @@ describe("网络状态机：环形缓冲收发", () => {
       rxAvailable: 0,
       txAvailable: 0,
     });
+  });
+});
+
+describe("网络状态机：事件、错误码与异步驱动", () => {
+  it("bind 注入回调宿主；连接 / 数据 / 错误 / 断开事件入队并可聚合", () => {
+    let boundHost: NetworkHost | undefined;
+    const driver: NetworkDriver = {
+      connect() {},
+      send() {},
+      close() {},
+      bind(host) {
+        boundHost = host;
+      },
+    };
+    const network = new NetworkStateMachine({ driver });
+    expect(boundHost).toBeDefined();
+    const id = network.socket(1, 6);
+    network.connect(id, 0x7f00_0001, 9000, 0);
+    expect(boundHost!.completeConnect(id, true)).toBe(true);
+    expect(boundHost!.completeConnect(id, true)).toBe(false); // 非 CONNECTING 状态被忽略
+    expect(network.getLastError(id)).toBe(0);
+    expect(boundHost!.receive(id, textBytes("abc"))).toBe(3);
+    expect(boundHost!.receive(id, textBytes("def"))).toBe(3);
+    expect(network.snapshot(id)).toMatchObject({
+      rxAvailable: 6,
+      lastError: 0,
+    });
+    // 错误清空缓冲并记录错误码
+    expect(boundHost!.fail(id, NET_ERROR.TIMEOUT)).toBe(true);
+    expect(network.getState(id)).toBe(SOCKET_STATE.ERROR);
+    expect(network.getLastError(id)).toBe(NET_ERROR.TIMEOUT);
+    expect(network.snapshot(id)).toMatchObject({
+      state: SOCKET_STATE.ERROR,
+      rxAvailable: 0,
+      txAvailable: 0,
+      lastError: NET_ERROR.TIMEOUT,
+    });
+    expect(network.takeEvents()).toEqual([
+      {
+        kind: NETWORK_EVENT_KIND.CONNECTED,
+        socketId: id,
+        errorCode: 0,
+        bytes: 0,
+      },
+      // 连续两段 DATA 聚合为一个事件，字节数为接受总数
+      {
+        kind: NETWORK_EVENT_KIND.DATA,
+        socketId: id,
+        errorCode: 0,
+        bytes: 6,
+      },
+      {
+        kind: NETWORK_EVENT_KIND.ERROR,
+        socketId: id,
+        errorCode: NET_ERROR.TIMEOUT,
+        bytes: 0,
+      },
+    ]);
+    expect(network.pendingEvents).toBe(0);
+    expect(network.takeEvents()).toEqual([]);
+
+    // ERROR 状态可重新连接，lastError 归零
+    expect(network.connect(id, 0x7f00_0002, 443, 1)).toBe(0);
+    expect(network.getLastError(id)).toBe(0);
+    expect(network.completeConnect(id, false, NET_ERROR.CONNECTION_FAILED)).toBe(
+      true,
+    );
+    expect(network.getLastError(id)).toBe(NET_ERROR.CONNECTION_FAILED);
+    expect(network.takeEvents()).toEqual([
+      {
+        kind: NETWORK_EVENT_KIND.ERROR,
+        socketId: id,
+        errorCode: NET_ERROR.CONNECTION_FAILED,
+        bytes: 0,
+      },
+    ]);
+    expect(() => network.getLastError(999)).toThrow(
+      expect.objectContaining({ code: NET_ERROR.INVALID_SOCKET }),
+    );
+  });
+
+  it("remoteClose 派发 DISCONNECTED；事件队列溢出丢最旧；驱动同步抛错转 ERROR", () => {
+    const network = new NetworkStateMachine({ maxEvents: 2 });
+    const id = network.socket(1, 6);
+    network.connect(id, 1, 2, 0);
+    network.completeConnect(id, true);
+    network.receive(id, textBytes("a"));
+    network.fail(id, NET_ERROR.CONNECTION_FAILED);
+    expect(network.droppedEvents).toBe(1);
+    expect(network.takeEvents().map((event) => event.kind)).toEqual([
+      NETWORK_EVENT_KIND.DATA,
+      NETWORK_EVENT_KIND.ERROR,
+    ]);
+
+    const other = network.socket(1, 6);
+    network.connect(other, 1, 2, 0);
+    network.completeConnect(other, true);
+    expect(network.remoteClose(other)).toBe(true);
+    expect(network.getState(other)).toBe(SOCKET_STATE.ERROR);
+    expect(network.getLastError(other)).toBe(NET_ERROR.CONNECTION_CLOSED);
+    expect(network.takeEvents()).toEqual([
+      {
+        kind: NETWORK_EVENT_KIND.CONNECTED,
+        socketId: other,
+        errorCode: 0,
+        bytes: 0,
+      },
+      {
+        kind: NETWORK_EVENT_KIND.DISCONNECTED,
+        socketId: other,
+        errorCode: NET_ERROR.CONNECTION_CLOSED,
+        bytes: 0,
+      },
+    ]);
+
+    let closedNotified = false;
+    const throwing: NetworkDriver = {
+      connect() {
+        throw new Error("WebSocket 构造失败");
+      },
+      send() {},
+      close() {
+        closedNotified = true;
+      },
+    };
+    const broken = new NetworkStateMachine({ driver: throwing });
+    const brokenId = broken.socket(1, 6);
+    expect(broken.connect(brokenId, 1, 2, 0)).toBe(0);
+    expect(broken.getState(brokenId)).toBe(SOCKET_STATE.ERROR);
+    expect(broken.getLastError(brokenId)).toBe(NET_ERROR.CONNECTION_FAILED);
+    // ERROR 状态 close 不通知驱动
+    expect(broken.close(brokenId)).toBe(true);
+    expect(closedNotified).toBe(false);
   });
 });

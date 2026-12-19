@@ -100,10 +100,14 @@ describe("HLE 运行时：API 注册与堆", () => {
         "mr_send",
         "mr_recv",
         "mr_closeSocket",
+        "mr_getSocketError",
       ]);
       expect(runtime.apiAddress("mrc_malloc")).toBe(0x0001_0000);
       expect(runtime.apiAddress("mr_closeSocket")).toBe(
         0x0001_0000 + 31 * 4,
+      );
+      expect(runtime.apiAddress("mr_getSocketError")).toBe(
+        0x0001_0000 + 32 * 4,
       );
       expect(runtime.apiAddress("missing")).toBeUndefined();
 

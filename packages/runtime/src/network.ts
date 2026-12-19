@@ -38,7 +38,36 @@ export const NET_ERROR = {
   MAX_SOCKETS: -5,
   INVALID_ARGUMENT: -6,
   INVALID_STATE: -7,
+  /** 连接超时（驱动在 connectTimeoutMs 内未收到 open）。 */
+  TIMEOUT: -8,
+  /** 连接失败（拒绝连接、握手失败或驱动错误）。 */
+  CONNECTION_FAILED: -9,
+  /** 连接被远端 / 网络关闭。 */
+  CONNECTION_CLOSED: -10,
+  /** 当前宿主 / 环境不可用（离线、无 WebSocket、页面禁用网络等）。 */
+  HOST_UNAVAILABLE: -11,
 } as const;
+
+/** 网络事件种类（作为 Guest 事件回调 `R2` 传入）。 */
+export const NETWORK_EVENT_KIND = {
+  CONNECTED: 1,
+  DATA: 2,
+  DISCONNECTED: 3,
+  ERROR: 4,
+} as const;
+
+export type NetworkEventKind =
+  (typeof NETWORK_EVENT_KIND)[keyof typeof NETWORK_EVENT_KIND];
+
+/** 网络状态机产生、由会话层派发给 Guest 通知回调的事件。 */
+export interface NetworkEvent {
+  readonly kind: NetworkEventKind;
+  readonly socketId: number;
+  /** 关联错误码（0 表示无错误）；负数对应 `NET_ERROR`。 */
+  readonly errorCode: number;
+  /** DATA 事件对应的本次到达字节数（其他事件为 0）。 */
+  readonly bytes: number;
+}
 
 export class NetworkError extends Error {
   /** 负数错误码，对应 `NET_ERROR`。 */
@@ -57,6 +86,19 @@ export interface NetworkDriver {
   /** 接收 `send()` 已写入发送缓冲的字节（已复制，驱动可异步处理）。 */
   send(socketId: number, data: Uint8Array): void;
   close(socketId: number): void;
+  /**
+   * 可选：状态机构造完成后注入回调宿主，驱动可在任意异步时刻报告
+   * 连接完成 / 数据到达 / 连接失败 / 远端断开。
+   */
+  bind?(host: NetworkHost): void;
+}
+
+/** 状态机向驱动暴露的异步回调接口（保证单线程、非阻塞）。 */
+export interface NetworkHost {
+  completeConnect(socketId: number, ok: boolean, errorCode?: number): boolean;
+  receive(socketId: number, data: Uint8Array): number;
+  fail(socketId: number, errorCode?: number): boolean;
+  remoteClose(socketId: number, errorCode?: number): boolean;
 }
 
 export const DEFAULT_SOCKET_RX_CAPACITY = 64 * 1024;
@@ -68,6 +110,8 @@ export interface NetworkStateMachineOptions {
   readonly rxCapacityBytes?: number;
   readonly txCapacityBytes?: number;
   readonly maxSockets?: number;
+  /** 待派发网络事件队列上限，默认 128；溢出时丢弃最旧事件并计数。 */
+  readonly maxEvents?: number;
 }
 
 export interface SocketSnapshot {
@@ -82,6 +126,8 @@ export interface SocketSnapshot {
   readonly rxAvailable: number;
   readonly txAvailable: number;
   readonly rxDroppedBytes: number;
+  /** 最近一次连接 / 传输错误码（0 表示无错误）。 */
+  readonly lastError: number;
 }
 
 interface SocketRecord {
@@ -95,7 +141,10 @@ interface SocketRecord {
   readonly rx: ByteRingBuffer;
   readonly tx: ByteRingBuffer;
   rxDroppedBytes: number;
+  lastError: number;
 }
+
+export const DEFAULT_MAX_NETWORK_EVENTS = 128;
 
 function requireInteger(value: number, label: string): void {
   if (!Number.isInteger(value)) {
@@ -122,7 +171,11 @@ export class NetworkStateMachine {
   readonly #rxCapacity: number;
   readonly #txCapacity: number;
   readonly #maxSockets: number;
+  readonly #maxEvents: number;
   readonly #sockets = new Map<number, SocketRecord>();
+  readonly #events: NetworkEvent[] = [];
+  readonly #host: NetworkHost;
+  #droppedEvents = 0;
   #nextId = 1;
 
   constructor(options: NetworkStateMachineOptions = {}) {
@@ -139,10 +192,38 @@ export class NetworkStateMachine {
       options.maxSockets ?? DEFAULT_MAX_SOCKETS,
       "maxSockets",
     );
+    this.#maxEvents = validateCapacity(
+      options.maxEvents ?? DEFAULT_MAX_NETWORK_EVENTS,
+      "maxEvents",
+    );
+    this.#host = {
+      completeConnect: (socketId, ok, errorCode) =>
+        this.completeConnect(socketId, ok, errorCode),
+      receive: (socketId, data) => this.receive(socketId, data),
+      fail: (socketId, errorCode) => this.fail(socketId, errorCode),
+      remoteClose: (socketId, errorCode) =>
+        this.remoteClose(socketId, errorCode),
+    };
+    this.#driver?.bind?.(this.#host);
   }
 
   get socketCount(): number {
     return this.#sockets.size;
+  }
+
+  /** 待派发网络事件数。 */
+  get pendingEvents(): number {
+    return this.#events.length;
+  }
+
+  /** 因队列上限被丢弃的旧事件数。 */
+  get droppedEvents(): number {
+    return this.#droppedEvents;
+  }
+
+  /** 取出并清空待派发事件（FIFO；连续同一 Socket 的 DATA 事件会合并计数）。 */
+  takeEvents(): NetworkEvent[] {
+    return this.#events.splice(0);
   }
 
   /** 创建 Socket（状态 CLOSED）；活跃 Socket 达上限时抛 `MAX_SOCKETS`。 */
@@ -167,6 +248,7 @@ export class NetworkStateMachine {
       rx: new ByteRingBuffer(this.#rxCapacity),
       tx: new ByteRingBuffer(this.#txCapacity),
       rxDroppedBytes: 0,
+      lastError: 0,
     };
     this.#sockets.set(id, record);
     return id;
@@ -213,7 +295,15 @@ export class NetworkStateMachine {
     record.remotePort = port;
     record.connectType = type;
     record.rxDroppedBytes = 0;
-    this.#driver?.connect(record.id, record.remoteIp, port, type);
+    record.lastError = 0;
+    record.rx.clear();
+    record.tx.clear();
+    try {
+      this.#driver?.connect(record.id, record.remoteIp, port, type);
+    } catch {
+      // 同步抛错的驱动视为连接失败；仍按异步失败语义记录
+      this.completeConnect(record.id, false, NET_ERROR.CONNECTION_FAILED);
+    }
     return 0;
   }
 
@@ -227,15 +317,74 @@ export class NetworkStateMachine {
    *
    * 只有当 Socket 处于 CONNECTING 时生效并返回 `true`，否则返回 `false`。
    */
-  completeConnect(socketId: number, ok: boolean): boolean {
+  completeConnect(
+    socketId: number,
+    ok: boolean,
+    errorCode?: number,
+  ): boolean {
     const record = this.#require(socketId);
     if (record.state !== SOCKET_STATE.CONNECTING) return false;
     record.state = ok ? SOCKET_STATE.CONNECTED : SOCKET_STATE.ERROR;
     if (!ok) {
+      record.lastError = normalizeErrorCode(
+        errorCode,
+        NET_ERROR.CONNECTION_FAILED,
+      );
       record.rx.clear();
       record.tx.clear();
+    } else {
+      record.lastError = 0;
     }
+    this.#recordEvent({
+      kind: ok ? NETWORK_EVENT_KIND.CONNECTED : NETWORK_EVENT_KIND.ERROR,
+      socketId,
+      errorCode: record.lastError,
+      bytes: 0,
+    });
     return true;
+  }
+
+  /** 驱动 / 宿主报告运行期连接错误；状态进入 ERROR 并派发 ERROR 事件。 */
+  fail(
+    socketId: number,
+    errorCode: number = NET_ERROR.CONNECTION_FAILED,
+  ): boolean {
+    const record = this.#require(socketId);
+    record.state = SOCKET_STATE.ERROR;
+    record.lastError = normalizeErrorCode(errorCode, NET_ERROR.CONNECTION_FAILED);
+    record.rx.clear();
+    record.tx.clear();
+    this.#recordEvent({
+      kind: NETWORK_EVENT_KIND.ERROR,
+      socketId,
+      errorCode: record.lastError,
+      bytes: 0,
+    });
+    return true;
+  }
+
+  /** 驱动报告远端关闭 / 网络断开；状态进入 ERROR 并派发 DISCONNECTED 事件。 */
+  remoteClose(
+    socketId: number,
+    errorCode: number = NET_ERROR.CONNECTION_CLOSED,
+  ): boolean {
+    const record = this.#require(socketId);
+    record.state = SOCKET_STATE.ERROR;
+    record.lastError = normalizeErrorCode(errorCode, NET_ERROR.CONNECTION_CLOSED);
+    record.rx.clear();
+    record.tx.clear();
+    this.#recordEvent({
+      kind: NETWORK_EVENT_KIND.DISCONNECTED,
+      socketId,
+      errorCode: record.lastError,
+      bytes: 0,
+    });
+    return true;
+  }
+
+  /** Socket 最近一次错误码（0 表示无错误）。 */
+  getLastError(socketId: number): number {
+    return this.#require(socketId).lastError;
   }
 
   /**
@@ -256,6 +405,14 @@ export class NetworkStateMachine {
     }
     const accepted = record.rx.write(data);
     record.rxDroppedBytes += data.length - accepted;
+    if (data.length > 0) {
+      this.#recordEvent({
+        kind: NETWORK_EVENT_KIND.DATA,
+        socketId,
+        errorCode: 0,
+        bytes: accepted,
+      });
+    }
     return accepted;
   }
 
@@ -273,7 +430,11 @@ export class NetworkStateMachine {
     }
     const accepted = record.tx.write(data);
     if (accepted > 0) {
-      this.#driver?.send(socketId, data.slice(0, accepted));
+      try {
+        this.#driver?.send(socketId, data.slice(0, accepted));
+      } catch {
+        this.fail(socketId, NET_ERROR.CONNECTION_FAILED);
+      }
     }
     return accepted;
   }
@@ -309,7 +470,11 @@ export class NetworkStateMachine {
       record.state === SOCKET_STATE.CONNECTING ||
       record.state === SOCKET_STATE.CONNECTED
     ) {
-      this.#driver?.close(socketId);
+      try {
+        this.#driver?.close(socketId);
+      } catch {
+        // 关闭通知失败不影响本地状态清理
+      }
     }
     record.rx.clear();
     record.tx.clear();
@@ -357,6 +522,38 @@ export class NetworkStateMachine {
       rxAvailable: record.rx.available,
       txAvailable: record.tx.available,
       rxDroppedBytes: record.rxDroppedBytes,
+      lastError: record.lastError,
     };
   }
+
+  #recordEvent(event: NetworkEvent): void {
+    if (event.kind === NETWORK_EVENT_KIND.DATA) {
+      const previous = this.#events[this.#events.length - 1];
+      if (
+        previous !== undefined &&
+        previous.kind === NETWORK_EVENT_KIND.DATA &&
+        previous.socketId === event.socketId
+      ) {
+        this.#events[this.#events.length - 1] = {
+          ...previous,
+          bytes: previous.bytes + event.bytes,
+        };
+        return;
+      }
+    }
+    if (this.#events.length >= this.#maxEvents) {
+      this.#events.shift();
+      this.#droppedEvents += 1;
+    }
+    this.#events.push(event);
+  }
+}
+
+function normalizeErrorCode(value: number | undefined, fallback: number): number {
+  return value !== undefined &&
+    Number.isInteger(value) &&
+    value < 0 &&
+    value >= -0x8000_0000
+    ? value
+    : fallback;
 }
