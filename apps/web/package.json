@@ -1,0 +1,26 @@
+{
+  "name": "@gausszhou/mrp-web",
+  "private": true,
+  "version": "0.0.0",
+  "description": "MRP 模拟器的 Vue 3 + Vite 浏览器宿主：Canvas 渲染、输入、Web Audio 与本地样本库",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:pages": "vite build --mode pages",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@gausszhou/mrp": "workspace:*",
+    "vue": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@vitejs/plugin-vue": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
+    "vue-tsc": "catalog:"
+  }
+}

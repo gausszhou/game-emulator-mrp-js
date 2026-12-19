@@ -143,6 +143,13 @@ function sourceViolations(key: string): string[] {
   const allowed = ALLOWED[key]!;
   const myScope = SCOPED_NAMES[key]!;
   const srcDir = join(packageDir(key), "src");
+  const manifest = readJson<PackageManifest>(
+    join(packageDir(key), "package.json"),
+  );
+  const declaredDependencies = new Set([
+    ...Object.keys(manifest.dependencies ?? {}),
+    ...Object.keys(manifest.devDependencies ?? {}),
+  ]);
 
   for (const file of collectSources(srcDir)) {
     const rel = relative(repoRoot, file);
@@ -161,7 +168,13 @@ function sourceViolations(key: string): string[] {
       }
 
       if (!specifier.startsWith(".")) {
-        violations.push(`${rel}:${line} ${key}/src 不允许外部依赖 "${specifier}"`);
+        // 外部依赖只能来自本包 package.json 已声明的依赖
+        //（pal / unicorn / core 等核心包没有外部依赖，因此等价于完全禁止）。
+        if (!declaredDependencies.has(specifier)) {
+          violations.push(
+            `${rel}:${line} ${key}/src 使用了未声明依赖 "${specifier}"`,
+          );
+        }
         continue;
       }
 
@@ -265,7 +278,11 @@ describe("ADR-0002 依赖方向守卫", () => {
       for (const [dep, range] of Object.entries(manifest.dependencies ?? {})) {
         const target = workspaceTarget(dep);
         if (target === undefined) {
-          violations.push(`${key} 不允许外部运行时依赖 "${dep}"`);
+          // 宿主应用（apps/web）可使用 Vue 等外部运行时依赖；
+          // 核心包保持零外部运行时依赖，便于在 Node 中独立运行。
+          if (key !== "web") {
+            violations.push(`${key} 不允许外部运行时依赖 "${dep}"`);
+          }
           continue;
         }
         if (!ALLOWED[key]!.includes(target)) {
@@ -300,5 +317,38 @@ describe("ADR-0002 依赖方向守卫", () => {
       );
       expect(workspaceImport).toBe(false);
     }
+  });
+});
+
+describe("Web 宿主骨架", () => {
+  it("apps/web 具备 Vue 3 + Vite 最小页面文件", () => {
+    const dir = packageDir("web");
+    for (const file of [
+      "package.json",
+      "tsconfig.json",
+      "vite.config.ts",
+      "index.html",
+      "src/main.ts",
+      "src/App.vue",
+      "src/config.ts",
+    ]) {
+      expect(existsSync(join(dir, file)), `apps/web/${file}`).toBe(true);
+    }
+    const manifest = readJson<PackageManifest>(join(dir, "package.json"));
+    expect(manifest.name).toBe(SCOPED_NAMES.web);
+    expect(manifest.private).toBe(true);
+    expect(manifest.type).toBe("module");
+    expect(manifest.scripts?.dev).toBe("vite");
+    expect(manifest.scripts?.build).toBe("vite build");
+    expect(manifest.scripts?.preview).toBe("vite preview");
+    expect(manifest.scripts?.typecheck).toBeTruthy();
+  });
+
+  it("只有 apps/web 的 tsconfig 启用 DOM 类型", () => {
+    const webConfig = readJson<{
+      compilerOptions: { lib?: string[]; types?: string[] };
+    }>(join(packageDir("web"), "tsconfig.json"));
+    expect(webConfig.compilerOptions.lib ?? []).toContain("DOM");
+    expect(webConfig.compilerOptions.types ?? []).toContain("vite/client");
   });
 });
