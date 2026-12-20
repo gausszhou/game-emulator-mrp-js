@@ -12,6 +12,12 @@ export const DEV_PORT = 7859;
 /** GitHub Pages 站点路径前缀（仓库名）。 */
 export const PAGES_BASE = "/game-emulator-mrp-js/";
 
-/** 应用显示名与当前阶段提示。 */
+/** 应用显示名与副标题。 */
 export const APP_TITLE = "MRP 模拟器";
-export const APP_STAGE_LABEL = "阶段 7 · 网络与音频完善";
+export const APP_SUBTITLE = "Web 宿主";
+
+/**
+ * 是否在顶部工具栏显示启动 / 暂停 / 继续 / 停止 / 重置等运行控制按钮。
+ * 当前工具栏按钮过多，先隐藏；Ctrl/Meta+Enter、Ctrl+Backspace 等宿主快捷键仍可用。
+ */
+export const SHOW_RUN_CONTROLS = false;

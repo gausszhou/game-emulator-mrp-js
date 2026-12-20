@@ -10,16 +10,19 @@
   `apps/web`。
 -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { SessionFault, SessionState } from "@gausszhou/mrp";
-import { APP_STAGE_LABEL, APP_TITLE } from "./config.ts";
+import ToolIcon from "./components/ToolIcon.vue";
+import { APP_SUBTITLE, APP_TITLE, SHOW_RUN_CONTROLS } from "./config.ts";
 import { CanvasPresenter, computeCanvasLayout, type CanvasLayout } from "./display.ts";
 import {
   attachCanvasPointerInput,
   attachKeyboardInput,
   InputQueue,
+  isEditableKeyboardTarget,
   KEYMAP_PROFILES,
-  VIRTUAL_KEYPAD,
+  MRP_KEY,
+  type KeyboardEventTargetLike,
   type KeyboardInputHandle,
   type KeyboardTargetLike,
   type KeymapProfileId,
@@ -42,6 +45,7 @@ import {
   type WorkerLike,
 } from "./emulator/client.ts";
 import type { FrameInfo, LoadOptions, StateInfo } from "./emulator/protocol.ts";
+import { syncVConsole } from "./vconsole.ts";
 
 interface StoredPixels {
   readonly width: number;
@@ -50,7 +54,6 @@ interface StoredPixels {
 }
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
-const stageRef = ref<HTMLElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
 
 const status = ref<SessionState | "empty">("empty");
@@ -80,8 +83,41 @@ const frameCap = ref<FrameRateCap>(60);
 const keymap = ref<KeymapProfileId>("default");
 const showKeypad = ref(true);
 const showSettings = ref(false);
+const showPanel = ref(false);
+const screenOn = ref(true);
+const pressedCodes = ref<ReadonlySet<number>>(new Set<number>());
+const hostVolume = ref(1);
+const showVConsole = ref(new URLSearchParams(window.location.search).has("vconsole"));
+try {
+  if (localStorage.getItem("mrp:show-vconsole") === "1") showVConsole.value = true;
+} catch {
+  // 隐私模式等场景下 localStorage 可能不可读；默认仍保持关闭。
+}
 
-const keypadKeys = VIRTUAL_KEYPAD;
+watch(
+  showVConsole,
+  (visible) => {
+    try {
+      localStorage.setItem("mrp:show-vconsole", visible ? "1" : "0");
+    } catch {
+      // 隐私模式等场景下 localStorage 可能不可写；vConsole 仍可临时使用。
+    }
+    syncVConsole(visible);
+  },
+  { immediate: true },
+);
+
+// 设置对话框打开时暂停 Guest 键盘采集，便于用方向键 / 回车操作表单控件；
+// 关闭后按当前映射重新挂载，设置里切换的键盘映射会立即生效。
+watch(showSettings, (open) => {
+  if (open) {
+    keyboardHandle?.detach();
+    keyboardHandle = null;
+  } else if (keyboardHandle === null) {
+    bindKeyboardInput();
+  }
+});
+
 const keymapOptions = Object.values(KEYMAP_PROFILES);
 
 let client: EmulatorClient | null = null;
@@ -93,12 +129,44 @@ let store: SampleStore | null = null;
 let currentBytes: Uint8Array | null = null;
 let rafHandle = 0;
 let lastTickAt: number | undefined;
-let resizeObserver: ResizeObserver | null = null;
 let audioSink: WebAudioSink | null = null;
 let audioStatsTimer: number | undefined;
 let fpsLastAt = 0;
 let fpsLastFrameCount = 0;
-const ZOOM_LEVELS = [0.5, 1, 2, 3] as const;
+const ZOOM_LEVELS = [0.5, 1, 1.25, 1.5, 2] as const;
+const DEVICE_SCREEN_CSS_WIDTH = 240;
+const HOST_VOLUME_STEPS = [0, 0.2, 0.4, 0.6, 0.8, 1] as const;
+const KEY_REPEAT_DELAY_MS = 420;
+const KEY_REPEAT_INTERVAL_MS = 90;
+
+interface PhoneNumericKey {
+  readonly id: string;
+  readonly label: string;
+  readonly legend?: string;
+  readonly keyCode: number;
+}
+
+const phoneNumericKeys: readonly PhoneNumericKey[] = [
+  { id: "1", label: "1", legend: "∞", keyCode: MRP_KEY.DIGIT_1 },
+  { id: "2", label: "2", legend: "abc", keyCode: MRP_KEY.DIGIT_2 },
+  { id: "3", label: "3", legend: "def", keyCode: MRP_KEY.DIGIT_3 },
+  { id: "4", label: "4", legend: "ghi", keyCode: MRP_KEY.DIGIT_4 },
+  { id: "5", label: "5", legend: "jkl", keyCode: MRP_KEY.DIGIT_5 },
+  { id: "6", label: "6", legend: "mno", keyCode: MRP_KEY.DIGIT_6 },
+  { id: "7", label: "7", legend: "pqrs", keyCode: MRP_KEY.DIGIT_7 },
+  { id: "8", label: "8", legend: "tuv", keyCode: MRP_KEY.DIGIT_8 },
+  { id: "9", label: "9", legend: "wxyz", keyCode: MRP_KEY.DIGIT_9 },
+  { id: "star", label: "*", legend: "+", keyCode: MRP_KEY.STAR },
+  { id: "0", label: "0", legend: "␣", keyCode: MRP_KEY.DIGIT_0 },
+  { id: "pound", label: "#", legend: "⇧", keyCode: MRP_KEY.POUND },
+];
+
+const activeVirtualKeys = new Map<string, number>();
+const keyRepeatHandles = new Map<
+  string,
+  { readonly delayId: number; intervalId?: number }
+>();
+let guestVolume = 1;
 
 const stateLabel = computed(() => {
   switch (status.value) {
@@ -147,6 +215,14 @@ const keymapSummary = computed(() => {
     .map(([code, keyCode]) => `${code}→${keyCode}`)
     .join("  ");
 });
+const screenAspectRatio = computed(
+  () => `${screenWidth.value} / ${screenHeight.value}`,
+);
+const hostVolumeLabel = computed(() =>
+  hostVolume.value === 0
+    ? "静音"
+    : `${Math.round(hostVolume.value * 100)}%`,
+);
 
 const audioStatsText = computed(() => {
   if (!audioEnabled.value) return "音频：已关闭（宿主静音）";
@@ -164,7 +240,10 @@ function createCallbacks(): ClientCallbacks {
     onError: handleClientError,
     onAudio: (samples, format) => audioSink?.play(samples, format),
     onAudioStop: () => audioSink?.stop(),
-    onAudioVolume: (volume) => audioSink?.setVolume(volume),
+    onAudioVolume: (volume) => {
+      guestVolume = volume;
+      applyAudioVolume();
+    },
   };
 }
 
@@ -227,15 +306,16 @@ function handleClientError(message: string): void {
 }
 
 function currentLayout(): CanvasLayout {
-  const stage = stageRef.value;
-  const width = Math.max(1, (stage?.clientWidth ?? 480) - 24);
-  const height = Math.max(1, (stage?.clientHeight ?? 640) - 24);
+  // 手机屏幕始终按固定设计宽度排版，缩放由机身 CSS zoom 负责；这样 0.5×–2×
+  // 机身缩放不会反过来改变 Canvas 的 CSS 尺寸，屏幕内容也就不会被放大裁切。
+  const width = DEVICE_SCREEN_CSS_WIDTH;
+  const height = (width * screenHeight.value) / screenWidth.value;
   return computeCanvasLayout(
     screenWidth.value,
     screenHeight.value,
     width,
     height,
-    { zoom: zoom.value, dpr: window.devicePixelRatio || 1 },
+    { dpr: window.devicePixelRatio || 1 },
   );
 }
 
@@ -263,6 +343,15 @@ function attachPointer(width: number, height: number): void {
     canvasRef.value as unknown as PointerTargetLike,
     inputQueue,
     { screenWidth: width, screenHeight: height },
+  );
+}
+
+function bindKeyboardInput(): void {
+  keyboardHandle?.detach();
+  keyboardHandle = attachKeyboardInput(
+    window as unknown as KeyboardTargetLike,
+    inputQueue,
+    { keymap: keymap.value },
   );
 }
 
@@ -503,11 +592,111 @@ async function copyDiagnostics(): Promise<void> {
 }
 
 function onKeyDown(code: number): void {
+  setKeyPressed(code, true);
   inputQueue.pushKey("keydown", code);
 }
 
 function onKeyUp(code: number): void {
+  setKeyPressed(code, false);
   inputQueue.pushKey("keyup", code);
+}
+
+function setKeyPressed(code: number, pressed: boolean): void {
+  if (pressedCodes.value.has(code) === pressed) return;
+  const next = new Set(pressedCodes.value);
+  if (pressed) next.add(code);
+  else next.delete(code);
+  pressedCodes.value = next;
+}
+
+function stopKeyRepeat(id: string): void {
+  const handle = keyRepeatHandles.get(id);
+  if (handle === undefined) return;
+  window.clearTimeout(handle.delayId);
+  if (handle.intervalId !== undefined) window.clearInterval(handle.intervalId);
+  keyRepeatHandles.delete(id);
+}
+
+function startKeyRepeat(id: string, code: number): void {
+  stopKeyRepeat(id);
+  const handle: { readonly delayId: number; intervalId?: number } = {
+    delayId: window.setTimeout(() => {
+      handle.intervalId = window.setInterval(() => {
+        if (activeVirtualKeys.get(id) === code) onKeyDown(code);
+      }, KEY_REPEAT_INTERVAL_MS);
+    }, KEY_REPEAT_DELAY_MS),
+  };
+  keyRepeatHandles.set(id, handle);
+}
+
+/**
+ * 实体按键按下：写入输入队列，并将指针捕获在当前键上，避免手指滑出后
+ * 丢失 keyup。方向键与数字键支持长按连发，模拟功能机键盘行为。
+ */
+function onVirtualKeyDown(
+  id: string,
+  code: number,
+  event: PointerEvent,
+  repeatable = true,
+): void {
+  if (activeVirtualKeys.has(id)) return;
+  activeVirtualKeys.set(id, code);
+  (event.currentTarget as HTMLElement | null)?.setPointerCapture?.(event.pointerId);
+  onKeyDown(code);
+  if (repeatable) startKeyRepeat(id, code);
+}
+
+function onVirtualKeyUp(id: string): void {
+  stopKeyRepeat(id);
+  const code = activeVirtualKeys.get(id);
+  if (code === undefined) return;
+  activeVirtualKeys.delete(id);
+  onKeyUp(code);
+}
+
+function releaseActiveVirtualKeys(): void {
+  for (const id of [...activeVirtualKeys.keys()]) onVirtualKeyUp(id);
+}
+
+/** 指针在按键之外抬起 / 浏览器失焦时兜底释放，避免 Guest 收到卡住的按键。 */
+function releaseActiveKeys(): void {
+  releaseActiveVirtualKeys();
+  for (const code of [...pressedCodes.value]) onKeyUp(code);
+}
+
+function toggleScreen(): void {
+  screenOn.value = !screenOn.value;
+  notice.value = screenOn.value ? "屏幕已点亮" : "屏幕已熄灭";
+}
+
+function togglePanel(): void {
+  showPanel.value = !showPanel.value;
+  if (showPanel.value) showSettings.value = false;
+}
+
+function toggleSettings(): void {
+  showSettings.value = !showSettings.value;
+  if (showSettings.value) showPanel.value = false;
+}
+
+function applyAudioVolume(): void {
+  audioSink?.setVolume(hostVolume.value * guestVolume);
+}
+
+function adjustHostVolume(direction: 1 | -1): void {
+  const index = HOST_VOLUME_STEPS.findIndex(
+    (step) => Math.abs(step - hostVolume.value) < 0.001,
+  );
+  const next = Math.min(
+    HOST_VOLUME_STEPS.length - 1,
+    Math.max(0, (index === -1 ? HOST_VOLUME_STEPS.length - 1 : index) + direction),
+  );
+  const value = HOST_VOLUME_STEPS[next]!;
+  if (value === hostVolume.value) return;
+  hostVolume.value = value;
+  applyAudioVolume();
+  audioStats.value = audioSink?.getStats() ?? null;
+  notice.value = value === 0 ? "宿主音量：静音" : `宿主音量：${Math.round(value * 100)}%`;
 }
 
 function onKeymapChange(): void {
@@ -539,6 +728,14 @@ function onAudioEnabledChange(): void {
   audioStats.value = audioSink?.getStats() ?? null;
 }
 
+function onWindowBlur(): void {
+  releaseActiveKeys();
+}
+
+function onGlobalPointerEnd(): void {
+  releaseActiveVirtualKeys();
+}
+
 function onOnline(): void {
   online.value = true;
 }
@@ -555,10 +752,11 @@ function adjustZoom(direction: 1 | -1): void {
     Math.max(0, (index === -1 ? 1 : index) + direction),
   );
   zoom.value = ZOOM_LEVELS[next]!;
-  updateLayoutAndRedraw();
 }
 
 function onHostShortcut(event: KeyboardEvent): void {
+  // 在输入框 / vConsole 中按 Ctrl+Backspace 等键时，不应触发宿主快捷键。
+  if (isEditableKeyboardTarget(event.target as KeyboardEventTargetLike | null)) return;
   const action = resolveHostShortcut(event);
   if (action === undefined) return;
   event.preventDefault();
@@ -616,11 +814,7 @@ onMounted(async () => {
     presenter = new CanvasPresenter(canvasRef.value);
   }
   inputQueue = new InputQueue();
-  keyboardHandle = attachKeyboardInput(
-    window as unknown as KeyboardTargetLike,
-    inputQueue,
-    { keymap: keymap.value },
-  );
+  bindKeyboardInput();
   online.value =
     typeof navigator === "undefined" || navigator.onLine !== false;
   window.addEventListener("online", onOnline);
@@ -632,6 +826,7 @@ onMounted(async () => {
     },
   });
   audioSink.setEnabled(audioEnabled.value);
+  applyAudioVolume();
   audioStatsTimer = window.setInterval(refreshAudioStats, 500);
   client = createEmulatorClient();
   try {
@@ -642,10 +837,9 @@ onMounted(async () => {
   }
   window.addEventListener("resize", updateLayoutAndRedraw);
   window.addEventListener("keydown", onHostShortcut);
-  if (stageRef.value !== null && typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(() => updateLayoutAndRedraw());
-    resizeObserver.observe(stageRef.value);
-  }
+  window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("pointerup", onGlobalPointerEnd);
+  window.addEventListener("pointercancel", onGlobalPointerEnd);
   updateLayoutAndRedraw();
   rafHandle = requestAnimationFrame(loop);
   await loadBundledDemo(true);
@@ -653,16 +847,18 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   cancelAnimationFrame(rafHandle);
+  releaseActiveKeys();
   window.removeEventListener("resize", updateLayoutAndRedraw);
   window.removeEventListener("keydown", onHostShortcut);
+  window.removeEventListener("blur", onWindowBlur);
+  window.removeEventListener("pointerup", onGlobalPointerEnd);
+  window.removeEventListener("pointercancel", onGlobalPointerEnd);
   window.removeEventListener("online", onOnline);
   window.removeEventListener("offline", onOffline);
   if (audioStatsTimer !== undefined) {
     window.clearInterval(audioStatsTimer);
     audioStatsTimer = undefined;
   }
-  resizeObserver?.disconnect();
-  resizeObserver = null;
   detachPointer();
   keyboardHandle?.detach();
   keyboardHandle = null;
@@ -682,71 +878,409 @@ onBeforeUnmount(() => {
     @dragleave.prevent="onDragLeave"
     @drop.prevent="onDrop"
   >
-    <header class="topbar">
-      <div class="brand">
-        <span class="logo" aria-hidden="true">MRP</span>
-        <div>
-          <h1>{{ APP_TITLE }}</h1>
-          <p>{{ APP_STAGE_LABEL }} · 仅 Web 宿主 · GPLv2</p>
-        </div>
-      </div>
-      <div class="status-cluster">
-        <span class="badge" :class="`state-${status}`" data-testid="state">
-          {{ stateLabel }}
-        </span>
-        <span class="meta" data-testid="frame-count">帧 {{ frameCount }}</span>
-        <span class="meta" data-testid="fps">FPS {{ fps.toFixed(0) }}</span>
-        <span class="meta">{{ screenWidth }}×{{ screenHeight }}</span>
-        <span class="meta" data-testid="backend">样本库：{{ backendLabel }}</span>
-        <span v-if="loadedName" class="meta" data-testid="loaded-name">{{ loadedName }}</span>
-        <span class="meta" data-testid="audio-status">{{ audioStatsText }}</span>
-        <span v-if="!online" class="badge offline" data-testid="offline">离线</span>
-      </div>
-    </header>
+    <h1 class="visually-hidden">{{ APP_TITLE }}</h1>
+    <div class="visually-hidden">
+      <span class="badge" :class="`state-${status}`" data-testid="state">
+        {{ stateLabel }}
+      </span>
+      <span data-testid="frame-count">帧 {{ frameCount }}</span>
+      <span data-testid="fps">FPS {{ fps.toFixed(0) }}</span>
+      <span>{{ screenWidth }}×{{ screenHeight }}</span>
+      <span data-testid="backend">样本库：{{ backendLabel }}</span>
+      <span v-if="loadedName" data-testid="loaded-name">{{ loadedName }}</span>
+      <span data-testid="audio-status">{{ audioStatsText }}</span>
+      <span v-if="!online" data-testid="offline">离线</span>
+    </div>
 
     <main class="workspace">
       <section class="stage-column">
-        <div class="toolbar" role="toolbar" aria-label="运行控制">
-          <button data-testid="load-demo" :disabled="busy" @click="loadBundledDemo(true)">
-            加载示例并运行
-          </button>
-          <button data-testid="choose-file" :disabled="busy" @click="openFilePicker">
-            选择 .mrp 文件
-          </button>
-          <input
-            ref="fileInput"
-            class="visually-hidden"
-            type="file"
-            accept=".mrp,application/octet-stream"
-            multiple
-            @change="onFileChange"
-          />
-          <span class="divider" aria-hidden="true"></span>
-          <button data-testid="start" :disabled="!canStart" @click="handleStart">启动</button>
-          <button data-testid="pause" :disabled="status !== 'running'" @click="handlePause">
-            暂停
-          </button>
-          <button data-testid="resume" :disabled="status !== 'paused'" @click="handleResume">
-            继续
-          </button>
-          <button data-testid="stop" :disabled="!canStop" @click="handleStop">停止</button>
-          <button data-testid="reset" :disabled="!canReset" @click="handleReset">重置</button>
-          <span class="divider" aria-hidden="true"></span>
-          <button data-testid="screenshot" :disabled="lastPixels === null" @click="handleScreenshot">
-            截图
-          </button>
-          <button data-testid="toggle-settings" @click="showSettings = !showSettings">
-            {{ showSettings ? "收起设置" : "设置" }}
-          </button>
-          <span v-if="notice" class="notice" data-testid="notice">{{ notice }}</span>
-        </div>
+        <div class="device-stage">
+          <header class="toolbar" role="toolbar" aria-label="运行控制">
+            <button
+              type="button"
+              class="tool-btn"
+              :class="{ 'tool-btn--active': showPanel }"
+              :aria-expanded="showPanel"
+              :aria-pressed="showPanel"
+              data-testid="toggle-panel"
+              aria-label="样本库与诊断"
+              title="样本库与诊断"
+              @click="togglePanel"
+            >
+              <ToolIcon name="panel" />
+            </button>
+            <button
+              type="button"
+              class="tool-btn"
+              data-testid="load-demo"
+              :disabled="busy"
+              aria-label="加载内置示例并运行"
+              title="加载内置示例并运行"
+              @click="loadBundledDemo(true)"
+            >
+              <ToolIcon name="sample" />
+            </button>
+            <button
+              type="button"
+              class="tool-btn"
+              data-testid="choose-file"
+              :disabled="busy"
+              aria-label="选择 .mrp 文件"
+              title="选择 .mrp 文件（也可拖入）"
+              @click="openFilePicker"
+            >
+              <ToolIcon name="file" />
+            </button>
+            <input
+              ref="fileInput"
+              class="visually-hidden"
+              type="file"
+              accept=".mrp,application/octet-stream"
+              multiple
+              @change="onFileChange"
+            />
+            <template v-if="SHOW_RUN_CONTROLS">
+              <span class="toolbar__divider" aria-hidden="true"></span>
+              <button
+                type="button"
+                class="tool-btn"
+                data-testid="start"
+                :disabled="!canStart"
+                aria-label="启动"
+                title="启动"
+                @click="handleStart"
+              >
+                <ToolIcon name="play" />
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                data-testid="pause"
+                :disabled="status !== 'running'"
+                aria-label="暂停"
+                title="暂停"
+                @click="handlePause"
+              >
+                <ToolIcon name="pause" />
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                data-testid="resume"
+                :disabled="status !== 'paused'"
+                aria-label="继续"
+                title="继续"
+                @click="handleResume"
+              >
+                <ToolIcon name="resume" />
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                data-testid="stop"
+                :disabled="!canStop"
+                aria-label="停止"
+                title="停止"
+                @click="handleStop"
+              >
+                <ToolIcon name="stop" />
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                data-testid="reset"
+                :disabled="!canReset"
+                aria-label="重置"
+                title="重置"
+                @click="handleReset"
+              >
+                <ToolIcon name="reset" />
+              </button>
+              <span class="toolbar__divider" aria-hidden="true"></span>
+            </template>
+            <button
+              type="button"
+              class="tool-btn"
+              data-testid="screenshot"
+              :disabled="lastPixels === null"
+              aria-label="截图"
+              title="截图"
+              @click="handleScreenshot"
+            >
+              <ToolIcon name="camera" />
+            </button>
+            <button
+              type="button"
+              class="tool-btn"
+              :class="{ 'tool-btn--active': !screenOn }"
+              :aria-pressed="!screenOn"
+              data-testid="toggle-screen"
+              :aria-label="screenOn ? '熄灭屏幕' : '点亮屏幕'"
+              :title="screenOn ? '熄灭屏幕' : '点亮屏幕'"
+              @click="toggleScreen"
+            >
+              <ToolIcon :name="screenOn ? 'screen-off' : 'screen'" />
+            </button>
+            <button
+              type="button"
+              class="tool-btn"
+              :class="{ 'tool-btn--active': showSettings }"
+              :aria-expanded="showSettings"
+              :aria-pressed="showSettings"
+              data-testid="toggle-settings"
+              aria-label="设置"
+              title="设置"
+              @click="toggleSettings"
+            >
+              <ToolIcon name="settings" />
+            </button>
+          </header>
 
-        <div ref="stageRef" class="stage" data-testid="stage">
-          <canvas ref="canvasRef" class="screen" data-testid="screen" aria-label="MRP 屏幕"></canvas>
-          <div v-if="busy" class="stage-overlay">正在加载…</div>
-          <div v-if="!hasLoaded && !busy" class="stage-hint">
-            选择或拖入一个 .mrp 样本，或点击「加载示例并运行」
+          <div class="device-viewport" :style="{ zoom: String(zoom) }">
+            <section
+              class="device"
+              :class="{ 'device--screen-off': !screenOn }"
+              aria-label="MRP 功能机"
+              @contextmenu.prevent
+              @selectstart.prevent
+            >
+              <span class="device__led" :class="`device__led--${status}`" aria-hidden="true"></span>
+              <div class="device__earpiece" aria-hidden="true"></div>
+
+              <div class="device__screen">
+                <div
+                  class="device__screen-host"
+                  data-testid="stage"
+                  :style="{ aspectRatio: screenAspectRatio }"
+                >
+                  <canvas
+                    ref="canvasRef"
+                    class="screen"
+                    data-testid="screen"
+                    aria-label="MRP 屏幕"
+                  ></canvas>
+                  <div v-if="busy" class="stage-overlay">正在加载…</div>
+                  <div v-else-if="!hasLoaded" class="stage-hint">
+                    <span class="stage-hint__mark" aria-hidden="true">MRP</span>
+                    <strong>拖入 .mrp 开始运行</strong>
+                    <span class="stage-hint__text">或使用上方工具栏加载文件</span>
+                    <div class="stage-hint__actions">
+                      <button
+                        type="button"
+                        class="stage-hint__button"
+                        @click="loadBundledDemo(true)"
+                      >
+                        加载示例
+                      </button>
+                      <button
+                        type="button"
+                        class="stage-hint__button stage-hint__button--ghost"
+                        @click="openFilePicker"
+                      >
+                        选择文件
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="device__wordmark" aria-hidden="true">MRP</div>
+
+              <div
+                v-if="showKeypad"
+                class="device__keypad"
+                role="group"
+                aria-label="实体键盘"
+                data-testid="keypad"
+              >
+                <div class="keypad__top">
+                  <button
+                    type="button"
+                    class="key key--soft key--soft-left"
+                    :class="{ 'is-pressed': pressedCodes.has(MRP_KEY.SOFT_LEFT) }"
+                    data-testid="key-soft-left"
+                    aria-label="左软键"
+                    title="左软键"
+                    @pointerdown.prevent="onVirtualKeyDown('soft-left', MRP_KEY.SOFT_LEFT, $event, false)"
+                    @pointerup.prevent="onVirtualKeyUp('soft-left')"
+                    @pointercancel.prevent="onVirtualKeyUp('soft-left')"
+                    @lostpointercapture="onVirtualKeyUp('soft-left')"
+                  >
+                    <svg class="key__icon key__icon--dash" viewBox="0 0 40 10" aria-hidden="true">
+                      <path d="M4 5h32" />
+                    </svg>
+                  </button>
+
+                  <div class="device__dpad" role="group" aria-label="方向键">
+                    <button
+                      type="button"
+                      class="key key--up"
+                      :class="{ 'is-pressed': pressedCodes.has(MRP_KEY.UP) }"
+                      aria-label="上"
+                      title="上"
+                      @pointerdown.prevent="onVirtualKeyDown('up', MRP_KEY.UP, $event)"
+                      @pointerup.prevent="onVirtualKeyUp('up')"
+                      @pointercancel.prevent="onVirtualKeyUp('up')"
+                      @lostpointercapture="onVirtualKeyUp('up')"
+                    ></button>
+                    <button
+                      type="button"
+                      class="key key--left"
+                      :class="{ 'is-pressed': pressedCodes.has(MRP_KEY.LEFT) }"
+                      aria-label="左"
+                      title="左"
+                      @pointerdown.prevent="onVirtualKeyDown('left', MRP_KEY.LEFT, $event)"
+                      @pointerup.prevent="onVirtualKeyUp('left')"
+                      @pointercancel.prevent="onVirtualKeyUp('left')"
+                      @lostpointercapture="onVirtualKeyUp('left')"
+                    ></button>
+                    <button
+                      type="button"
+                      class="key key--fire"
+                      :class="{ 'is-pressed': pressedCodes.has(MRP_KEY.ENTER) }"
+                      data-testid="key-enter"
+                      aria-label="确认"
+                      title="确认"
+                      @pointerdown.prevent="onVirtualKeyDown('enter', MRP_KEY.ENTER, $event)"
+                      @pointerup.prevent="onVirtualKeyUp('enter')"
+                      @pointercancel.prevent="onVirtualKeyUp('enter')"
+                      @lostpointercapture="onVirtualKeyUp('enter')"
+                    ></button>
+                    <button
+                      type="button"
+                      class="key key--right"
+                      :class="{ 'is-pressed': pressedCodes.has(MRP_KEY.RIGHT) }"
+                      aria-label="右"
+                      title="右"
+                      @pointerdown.prevent="onVirtualKeyDown('right', MRP_KEY.RIGHT, $event)"
+                      @pointerup.prevent="onVirtualKeyUp('right')"
+                      @pointercancel.prevent="onVirtualKeyUp('right')"
+                      @lostpointercapture="onVirtualKeyUp('right')"
+                    ></button>
+                    <button
+                      type="button"
+                      class="key key--down"
+                      :class="{ 'is-pressed': pressedCodes.has(MRP_KEY.DOWN) }"
+                      aria-label="下"
+                      title="下"
+                      @pointerdown.prevent="onVirtualKeyDown('down', MRP_KEY.DOWN, $event)"
+                      @pointerup.prevent="onVirtualKeyUp('down')"
+                      @pointercancel.prevent="onVirtualKeyUp('down')"
+                      @lostpointercapture="onVirtualKeyUp('down')"
+                    ></button>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="key key--soft key--soft-right"
+                    :class="{ 'is-pressed': pressedCodes.has(MRP_KEY.SOFT_RIGHT) }"
+                    data-testid="key-soft-right"
+                    aria-label="右软键"
+                    title="右软键"
+                    @pointerdown.prevent="onVirtualKeyDown('soft-right', MRP_KEY.SOFT_RIGHT, $event, false)"
+                    @pointerup.prevent="onVirtualKeyUp('soft-right')"
+                    @pointercancel.prevent="onVirtualKeyUp('soft-right')"
+                    @lostpointercapture="onVirtualKeyUp('soft-right')"
+                  >
+                    <svg class="key__icon key__icon--dash" viewBox="0 0 40 10" aria-hidden="true">
+                      <path d="M4 5h32" />
+                    </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="key key--call"
+                    :class="{ 'is-pressed': pressedCodes.has(MRP_KEY.SOFT_LEFT) }"
+                    data-testid="key-call"
+                    aria-label="左软键（呼叫键）"
+                    title="左软键（呼叫键）"
+                    @pointerdown.prevent="onVirtualKeyDown('call', MRP_KEY.SOFT_LEFT, $event, false)"
+                    @pointerup.prevent="onVirtualKeyUp('call')"
+                    @pointercancel.prevent="onVirtualKeyUp('call')"
+                    @lostpointercapture="onVirtualKeyUp('call')"
+                  >
+                    <svg class="key__icon" viewBox="0 0 40 20" aria-hidden="true">
+                      <path d="M5 17.5v-4C5 9 10 6.3 20 6.3s15 2.7 15 7.2v4" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    class="key key--end"
+                    :class="{ 'is-pressed': pressedCodes.has(MRP_KEY.ESCAPE) }"
+                    data-testid="key-back"
+                    aria-label="返回 / 挂断"
+                    title="返回 / 挂断"
+                    @pointerdown.prevent="onVirtualKeyDown('back', MRP_KEY.ESCAPE, $event, false)"
+                    @pointerup.prevent="onVirtualKeyUp('back')"
+                    @pointercancel.prevent="onVirtualKeyUp('back')"
+                    @lostpointercapture="onVirtualKeyUp('back')"
+                  >
+                    <svg class="key__icon" viewBox="0 0 40 20" aria-hidden="true">
+                      <path d="M6 11.5v-1.2c0-2.7 4.2-4.8 14-4.8s14 2.1 14 4.8v1.2" />
+                      <circle cx="20" cy="14.2" r="3.4" />
+                      <circle cx="20" cy="14.2" r="0.9" class="key__icon-dot" />
+                    </svg>
+                  </button>
+                </div>
+
+                <div class="device__numpad" role="group" aria-label="数字键">
+                  <button
+                    v-for="item in phoneNumericKeys"
+                    :key="item.id"
+                    type="button"
+                    class="key key--num"
+                    :class="{ 'is-pressed': pressedCodes.has(item.keyCode) }"
+                    :data-testid="`key-${item.id}`"
+                    :aria-label="`数字键 ${item.label}${item.legend ? ` ${item.legend}` : ''}`"
+                    :title="`数字键 ${item.label}`"
+                    @pointerdown.prevent="onVirtualKeyDown(item.id, item.keyCode, $event)"
+                    @pointerup.prevent="onVirtualKeyUp(item.id)"
+                    @pointercancel.prevent="onVirtualKeyUp(item.id)"
+                    @lostpointercapture="onVirtualKeyUp(item.id)"
+                  >
+                    <span class="key__cap">
+                      <span class="key__num">{{ item.label }}</span>
+                      <span v-if="item.legend" class="key__legend">{{ item.legend }}</span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="device__chin">
+                <span class="device__mic" aria-hidden="true"></span>
+              </div>
+
+              <div class="device__side" role="group" aria-label="机身侧键">
+                <button
+                  type="button"
+                  class="device__side-key device__side-key--power"
+                  data-testid="power"
+                  :aria-label="screenOn ? '熄灭屏幕' : '点亮屏幕'"
+                  :title="screenOn ? '电源：熄灭屏幕' : '电源：点亮屏幕'"
+                  @click="toggleScreen"
+                ></button>
+                <span class="device__rocker" role="group" aria-label="音量键">
+                  <button
+                    type="button"
+                    class="device__side-key"
+                    data-testid="volume-up"
+                    aria-label="增大宿主音量"
+                    title="增大宿主音量"
+                    @click="adjustHostVolume(1)"
+                  >+</button>
+                  <button
+                    type="button"
+                    class="device__side-key"
+                    data-testid="volume-down"
+                    aria-label="减小宿主音量"
+                    title="减小宿主音量"
+                    @click="adjustHostVolume(-1)"
+                  >−</button>
+                </span>
+              </div>
+            </section>
           </div>
+
         </div>
 
         <section
@@ -770,33 +1304,174 @@ onBeforeUnmount(() => {
             <strong>诊断错误</strong><span>{{ diagnosticsError }}</span>
           </template>
         </section>
+      </section>
+    </main>
 
-        <section v-if="showKeypad" class="keypad" aria-label="虚拟按键">
+    <div
+      v-if="showPanel"
+      class="drawer-backdrop"
+      aria-hidden="true"
+      @click="showPanel = false"
+    ></div>
+    <aside
+      v-if="showPanel"
+      class="drawer"
+      data-testid="drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-label="样本库与诊断"
+    >
+      <header class="drawer__head">
+        <div>
+          <h2>样本库与诊断</h2>
+          <p>{{ APP_TITLE }} · {{ APP_SUBTITLE }}</p>
+        </div>
+        <button
+          type="button"
+          class="icon-button"
+          data-testid="close-panel"
+          aria-label="关闭样本库与诊断"
+          title="关闭"
+          @click="showPanel = false"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+      <div class="drawer__body">
+        <section class="panel">
+          <div class="panel__head">
+            <div>
+              <h2>样本库</h2>
+              <p class="panel__sub">选择、导入并管理本地 .mrp 文件</p>
+            </div>
+            <span class="tag" data-testid="library-backend">{{ backendLabel }}</span>
+          </div>
           <button
-            v-for="key in keypadKeys"
-            :key="key.id"
-            class="key"
-            :class="`key-${key.id}`"
-            :data-testid="`key-${key.id}`"
-            @pointerdown.prevent="onKeyDown(key.keyCode)"
-            @pointerup.prevent="onKeyUp(key.keyCode)"
-            @pointerleave="onKeyUp(key.keyCode)"
-            @pointercancel="onKeyUp(key.keyCode)"
+            class="btn btn--primary block"
+            data-testid="library-load-demo"
+            :disabled="busy"
+            @click="loadBundledDemo(true)"
           >
-            {{ key.label }}
+            加载内置示例 hello.mrp
           </button>
+          <ul class="sample-list" data-testid="sample-list">
+            <li v-for="sample in library" :key="sample.id">
+              <div class="sample-info">
+                <strong>{{ sample.name }}</strong>
+                <span>{{ formatBytes(sample.size) }}</span>
+              </div>
+              <div class="sample-actions">
+                <button
+                  class="btn btn--small"
+                  :disabled="busy"
+                  data-testid="load-sample"
+                  @click="loadLibrarySample(sample)"
+                >
+                  加载
+                </button>
+                <button
+                  class="btn btn--small btn--danger"
+                  data-testid="delete-sample"
+                  @click="deleteLibrarySample(sample)"
+                >
+                  删除
+                </button>
+              </div>
+            </li>
+            <li v-if="library.length === 0" class="empty">
+              暂无已保存样本；拖入 .mrp 文件或点击顶部文件夹图标。
+            </li>
+          </ul>
         </section>
 
-        <section v-if="showSettings" class="panel settings" data-testid="settings">
+        <section class="panel diagnostics">
+          <div class="panel__head">
+            <div>
+              <h2>运行诊断</h2>
+              <p class="panel__sub">寄存器、API 调用与堆信息</p>
+            </div>
+            <div class="inline-actions">
+              <button class="btn btn--small" :disabled="!hasLoaded" @click="refreshDiagnostics">
+                刷新
+              </button>
+              <button
+                class="btn btn--small"
+                data-testid="copy-diagnostics"
+                :disabled="!hasLoaded"
+                @click="copyDiagnostics"
+              >
+                复制报告
+              </button>
+            </div>
+          </div>
+          <pre v-if="diagnosticsText" class="diagnostics-text" data-testid="diagnostics">{{ diagnosticsText }}</pre>
+          <p v-else class="hint">
+            加载样本后点击「刷新」查看寄存器快照、最近 API 调用与堆信息。
+          </p>
+        </section>
+
+        <section class="panel about">
+          <h2>说明</h2>
+          <p>
+            仅 Web 宿主 · GPLv2 · 合成样本由仓库脚本生成，不含任何商业内容。
+          </p>
+          <p>
+            模拟器在 Web Worker 中运行，不阻塞页面主线程；帧像素通过
+            <code>ArrayBuffer</code> 转移回主线程上屏。
+          </p>
+          <p>
+            手机键盘映射到 MRP 按键：左右软键、方向键与确认键、数字键
+            <code>0–9</code>、<code>*</code>、<code>#</code> 均可点击；方向键与数字键
+            支持长按连发。手机右侧电源键可熄灭 / 点亮屏幕，音量键调节宿主音量。
+          </p>
+        </section>
+      </div>
+    </aside>
+
+    <div
+      v-if="showSettings"
+      class="settings-backdrop"
+      aria-hidden="true"
+      @click="showSettings = false"
+    ></div>
+    <section
+      v-if="showSettings"
+      class="settings-dialog"
+      data-testid="settings"
+      role="dialog"
+      aria-modal="true"
+      aria-label="设置"
+    >
+      <header class="settings-dialog__head">
+        <div>
           <h2>设置</h2>
+          <p>机身缩放、帧率、输入与调试</p>
+        </div>
+        <button
+          type="button"
+          class="icon-button"
+          data-testid="close-settings"
+          aria-label="关闭设置"
+          title="关闭设置"
+          @click="showSettings = false"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+      <div class="settings-dialog__body">
+        <section class="settings-section">
+          <h3>显示与输入</h3>
           <div class="settings-grid">
             <label>
-              缩放倍率（相对适应窗口）
-              <select v-model.number="zoom" data-testid="zoom" @change="updateLayoutAndRedraw">
-                <option :value="0.5">0.5×</option>
-                <option :value="1">1×（适应窗口）</option>
-                <option :value="2">2×</option>
-                <option :value="3">3×</option>
+              机身缩放
+              <select v-model.number="zoom" data-testid="zoom">
+                <option v-for="level in ZOOM_LEVELS" :key="level" :value="level">
+                  {{ level }}×{{ level === 1 ? "（默认）" : "" }}
+                </option>
               </select>
             </label>
             <label>
@@ -827,7 +1502,7 @@ onBeforeUnmount(() => {
             </label>
             <label class="check">
               <input v-model="showKeypad" type="checkbox" data-testid="show-keypad" />
-              显示虚拟按键
+              显示实体按键
             </label>
             <label class="check">
               <input
@@ -839,7 +1514,34 @@ onBeforeUnmount(() => {
               启用宿主音频输出
             </label>
           </div>
+        </section>
+
+        <section class="settings-section">
+          <h3>调试</h3>
+          <div class="settings-switch-row">
+            <div>
+              <strong>vConsole 调试面板</strong>
+              <p>默认不展示；开启后加载 vConsole，查看控制台、网络请求与页面元素。刷新后保持开关状态。</p>
+            </div>
+            <button
+              type="button"
+              class="switch"
+              :class="{ 'switch--on': showVConsole }"
+              role="switch"
+              :aria-checked="showVConsole"
+              aria-label="vConsole 调试面板"
+              data-testid="vconsole"
+              @click="showVConsole = !showVConsole"
+            >
+              <span class="switch__thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3>音频与提示</h3>
           <p class="hint" data-testid="audio-stats">{{ audioStatsText }}</p>
+          <p class="hint">宿主音量：{{ hostVolumeLabel }}（手机右侧音量键可调）</p>
           <p v-if="!online" class="hint" data-testid="offline-hint">
             当前浏览器处于离线状态：网络连接会失败并报告 HOST_UNAVAILABLE，模拟器与本地样本仍可正常运行。
           </p>
@@ -850,69 +1552,10 @@ onBeforeUnmount(() => {
             Ctrl+Shift+S 截图，Ctrl+= / Ctrl+- 缩放。拖放 .mrp 可导入样本库。
           </p>
         </section>
-      </section>
+      </div>
+    </section>
 
-      <aside class="sidebar">
-        <section class="panel">
-          <div class="panel-head">
-            <h2>样本库</h2>
-            <span class="tag" data-testid="library-backend">{{ backendLabel }}</span>
-          </div>
-          <button
-            class="block"
-            data-testid="library-load-demo"
-            :disabled="busy"
-            @click="loadBundledDemo(true)"
-          >
-            加载内置示例 hello.mrp
-          </button>
-          <ul class="sample-list" data-testid="sample-list">
-            <li v-for="sample in library" :key="sample.id">
-              <div class="sample-info">
-                <strong>{{ sample.name }}</strong>
-                <span>{{ formatBytes(sample.size) }}</span>
-              </div>
-              <div class="sample-actions">
-                <button :disabled="busy" data-testid="load-sample" @click="loadLibrarySample(sample)">
-                  加载
-                </button>
-                <button class="danger" data-testid="delete-sample" @click="deleteLibrarySample(sample)">
-                  删除
-                </button>
-              </div>
-            </li>
-            <li v-if="library.length === 0" class="empty">
-              暂无已保存样本；拖入 .mrp 文件或点击「选择 .mrp 文件」。
-            </li>
-          </ul>
-        </section>
-
-        <section class="panel diagnostics">
-          <div class="panel-head">
-            <h2>运行诊断</h2>
-            <div class="inline-actions">
-              <button :disabled="!hasLoaded" @click="refreshDiagnostics">刷新</button>
-              <button data-testid="copy-diagnostics" :disabled="!hasLoaded" @click="copyDiagnostics">
-                复制报告
-              </button>
-            </div>
-          </div>
-          <pre v-if="diagnosticsText" class="diagnostics-text" data-testid="diagnostics">{{ diagnosticsText }}</pre>
-          <p v-else class="hint">
-            加载样本后点击「刷新」查看寄存器快照、最近 API 调用与堆信息。
-          </p>
-        </section>
-
-        <section class="panel about">
-          <h2>说明</h2>
-          <p>仅 Web 宿主 · GPLv2 · 合成样本由仓库脚本生成，不含任何商业内容。</p>
-          <p>
-            模拟器在 Web Worker 中运行，不阻塞页面主线程；帧像素通过
-            <code>ArrayBuffer</code> 转移回主线程上屏。
-          </p>
-        </section>
-      </aside>
-    </main>
+    <div v-if="notice" class="notice" data-testid="notice" role="status" aria-live="polite">{{ notice }}</div>
 
     <div v-if="dragActive" class="drop-overlay">松开鼠标以导入 .mrp 样本</div>
   </div>
