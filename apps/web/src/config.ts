@@ -13,7 +13,7 @@ export const DEV_PORT = 7859;
 export const PAGES_BASE = "/game-emulator-mrp-js/";
 
 /** 应用显示名与副标题。 */
-export const APP_TITLE = "MRP 模拟器";
+export const APP_TITLE = "MRP Emulator";
 export const APP_SUBTITLE = "Web 宿主";
 
 /**
