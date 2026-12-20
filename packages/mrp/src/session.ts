@@ -964,8 +964,9 @@ export class MrpSession {
       }
       try {
         (this.#drivingCallback ?? this.#onFrame)?.(frame);
-      } catch {
-        // 宿主每帧回调异常不应破坏模拟器驱动；继续下一帧
+      } catch (error) {
+        // 宿主每帧回调异常不应破坏模拟器驱动，但要输出到控制台而非吞掉。
+        console.error("宿主每帧回调抛出异常：", error);
       }
       if (frame.fault !== undefined || this.#state !== "running") {
         this.#driving = false;

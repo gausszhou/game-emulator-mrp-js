@@ -1096,8 +1096,9 @@ export class RealExtRuntime
           lr: context.lr,
           result,
         });
-      } catch {
-        // 诊断回调异常不应影响 Guest
+      } catch (error) {
+        // 诊断回调异常不应影响 Guest，但需保留到控制台。
+        console.error("真实扩展槽位回调抛出异常：", error);
       }
     }
     if (result !== undefined) {

@@ -752,8 +752,9 @@ export class AbiBridge {
     if (this.#onApiCall !== undefined) {
       try {
         this.#onApiCall(record);
-      } catch {
-        // 追踪回调异常不应影响 Guest 执行
+      } catch (error) {
+        // 追踪回调异常不应影响 Guest 执行，但需保留到控制台。
+        console.error("API 追踪回调抛出异常：", error);
       }
     }
   }
