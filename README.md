@@ -11,7 +11,7 @@
 > `runtime` 的 HLE 服务与 `MrpRuntime` 装配（[ADR-0005](./docs/adr/0005-unicorn-wasm-fault-and-budget.md)），
 > `MrpSession` 主循环 / 帧步进 / 暂停恢复 / 输入事件 / 故障诊断
 > （[ADR-0006](./docs/adr/0006-session-loop-and-input-events.md)），以及 Vue Web 宿主
-> （Canvas 呈现、键盘 / 指针 / 虚拟按键、OPFS / IndexedDB 样本库、Web Worker 会话与
+> （Canvas 呈现、键盘 / 指针 / 仿功能机实体按键、OPFS / IndexedDB 样本库、Web Worker 会话与
 > 帧像素转移、[ADR-0007](./docs/adr/0007-web-host-canvas-worker.md)），以及异步网络
 > 事件 / WebSocket 驱动与 Web Audio + AudioWorklet 音频输出
 > （[ADR-0008](./docs/adr/0008-async-network-and-web-audio.md)），以及黑盒 API 追踪器、
@@ -78,10 +78,13 @@
   路径或 Lua + 真实 `.ext` ABI 路径（start.mr），两条路径共享生命周期、预算、退出、
   定时器与诊断语义；详见 [packages/mrp/README.md](./packages/mrp/README.md) 与
   [ADR-0013](./docs/adr/0013-real-ext-abi-runtime.md)。
-- **Web 宿主**：`apps/web` 是 Vue 3 + Vite 界面，模拟器运行在 Web Worker 中；Canvas
-  负责 RGB565→RGBA 上屏、缩放 / 截图，样本库按 OPFS → IndexedDB → 内存降级，并带
-  可复制的诊断报告；网络通过 WebSocket 异步驱动并触发 Guest 网络事件回调，音频通过
-  Web Audio + AudioWorklet 播放并处理欠载 / 上溢；详见 [apps/web/README.md](./apps/web/README.md)。
+- **Web 宿主**：`apps/web` 是 Vue 3 + Vite 界面，模拟器运行在 Web Worker 中；默认只
+  显示居中的仿功能机手机外壳（软键、方向键、数字键盘、侧边电源 / 音量键与长按连发）
+  和顶部图标工具栏，样本库、诊断报告与设置均按需从抽屉或对话框打开；Canvas 负责
+  RGB565→RGBA 上屏、缩放 / 截图，样本库按 OPFS → IndexedDB → 内存降级，并带可复制的
+  诊断报告与可选的 vConsole 调试面板；网络通过 WebSocket 异步驱动并触发 Guest 网络
+  事件回调，音频通过 Web Audio + AudioWorklet 播放并处理欠载 / 上溢；详见
+  [apps/web/README.md](./apps/web/README.md)。
 - **Host → Guest**：保存现场、注入参数、LR 指向哨兵地址 `0x0001_FFFF`，回调返回命中哨兵即停止本轮执行；同一时刻仅允许一层重入，其余事件排队。
 - **虚拟内存**：零页不映射用于捕获空指针；代码与 `.ext` 区 RWX；独立 RGB565 显存区；堆区与向下增长栈区。
 - **主循环**：由 `requestAnimationFrame` 驱动（约 60 FPS），处理定时器、网络、输入与显存提交。

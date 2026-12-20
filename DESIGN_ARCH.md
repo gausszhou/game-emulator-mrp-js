@@ -185,17 +185,27 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   resume / stop / input / step / diagnostics / dispose；帧像素（RGBA `ArrayBuffer`）
   仅在初始快照或脏帧时通过 transfer list 转移；rAF tick 带 `tickInFlight` 背压；
   无 Worker 时回退 `LocalEmulatorClient`；
-- **Canvas 呈现**：`computeCanvasLayout`（适应视口 × zoom × devicePixelRatio）与
-  `CanvasPresenter`（离屏源画布 `putImageData` + `drawImage` 缩放，像素化 / 平滑可切换、
-  截图 `captureDataUrl`）；
+- **Canvas 呈现**：Canvas 按 240px 设计宽度贴合仿功能机屏幕，`computeCanvasLayout`
+  处理设备像素比与缩放，`CanvasPresenter`（离屏源画布 `putImageData` + `drawImage`
+  缩放，像素化 / 平滑可切换、截图 `captureDataUrl`）；机身缩放通过手机外壳的 CSS zoom
+  实现，不改写 Canvas 的 CSS 尺寸；
 - **输入**：`InputQueue` 实现 `pal InputSource`；键盘映射（默认 / WASD 两套）、Pointer
-  Events 坐标换算、虚拟按键面板；宿主控制快捷键（Ctrl+Enter 启停、Ctrl+Backspace
-  重置、Ctrl+Shift+S 截图、Ctrl+=/- 缩放）；
+  Events 坐标换算、仿功能机实体按键（软键 / 方向 / OK / 数字 / 返回，支持长按连发与
+  指针捕获）以及侧边电源 / 音量键；宿主控制快捷键（Ctrl+Enter 启停、Ctrl+Backspace
+  重置、Ctrl+Shift+S 截图、Ctrl+=/- 缩放）；焦点在输入框、contenteditable 或 vConsole
+  面板内部时跳过键盘采集与宿主快捷键；
+- **极简界面**：页面默认只有居中手机外壳与顶部图标工具栏（样本库与诊断、加载示例、
+  选择文件、截图、熄屏、设置）；启动 / 暂停 / 继续 / 停止 / 重置按钮由 `config.ts`
+  的 `SHOW_RUN_CONTROLS` 控制，当前为隐藏（宿主快捷键仍可用）；样本库与可复制的
+  诊断报告收纳在按需打开的右侧抽屉，设置对话框同样按需打开；状态（状态 / 帧数 /
+  FPS / 后端 / 音频 / 离线）保留在无障碍隐藏区并继续暴露既有 `data-testid`，提示以
+  底部 toast 呈现；
 - **样本库**：`SampleStore` 的 OPFS / IndexedDB / 内存后端与自动降级；文件选择 / 拖放
   导入 `.mrp`；内置合成演示 `apps/web/public/samples/hello.mrp`（`pnpm demo:mrp` 生成）；
 - **诊断**：`diagnostics()` 增加 `guestCallStack`（从 SP 向上扫描栈上指向代码段的返回
   地址，启发式）；`formatDiagnosticsReport` 输出状态、故障、寄存器、疑似调用栈、
-  最近 API 调用、堆泄漏与 Socket，可一键复制；
+  最近 API 调用、堆泄漏与 Socket，可一键复制；设置面板可按需开启 vConsole 调试
+  面板（默认关闭、动态加载、开关持久化）；
 - **部署**：`pnpm build:pages` 以 `/game-emulator-mrp-js/` 为 base 构建，
   `.github/workflows/deploy.yml` 在 main 上自动构建并部署到 GitHub Pages。
 
@@ -219,7 +229,7 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   并回报统计；宿主音频开关、Guest 音量、失败静默降级；
 - **Worker 协议**：新增 `audio`（`ArrayBuffer` 转移）、`audio-stop`、`audio-volume`
   响应与 `audio-enabled` 命令；`LocalEmulatorClient` 通过同语义 `AudioSink` 适配器
-  工作；UI 顶栏显示音频 / 离线状态，设置面板提供音频开关与统计。
+  工作；音频 / 离线状态保留在隐藏状态镜像中，设置面板提供音频开关与统计。
 
 **阶段 8 落地实现与发现**（见 [COMPATIBILITY.md](./COMPATIBILITY.md) 与 [ADR-0009](./adr/0009-real-sample-compatibility-and-baseline.md)）：
 
@@ -238,7 +248,7 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   可读输出；未知跳板调用直接作为「缺失 API」证据；
 - **性能基线**：`test/fixtures/bench.mrp`（16ms 定时器每帧 12 次 `fillRect`）+
   `pnpm profile:mrp`（每帧 step、framebuffer flush、内存、追踪统计；固定 16.67ms 假时钟）；
-  Web 顶栏显示 FPS（无头 Chrome 实测约 60 FPS）；
+  Web 状态镜像显示 FPS（无头 Chrome 实测约 60 FPS）；
 - **热点优化**：`VgaFrameBuffer.flush()` 复用整屏回写缓冲并批量复制（小端 `Uint16Array`），
   2400 次 flush 基准下 flush 均值约 0.071 → 0.042 ms（约 −42%），每帧 step 均值约
   0.353 → 0.334 ms。

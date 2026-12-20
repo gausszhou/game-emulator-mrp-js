@@ -6,13 +6,15 @@ MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允�
 
 ## 功能
 
-- **Canvas 上屏**：`display.ts` 将 RGB565 帧转 RGBA 并按「适应视口 × zoom ×
-  devicePixelRatio」缩放呈现；`CanvasPresenter` 复用离屏画布，支持像素化 / 平滑滤镜、
-  窗口缩放重算与 PNG 截图。
+- **Canvas 上屏**：`display.ts` 将 RGB565 帧转 RGBA 并按设备像素比缩放呈现；
+  `CanvasPresenter` 复用离屏画布，支持像素化 / 平滑滤镜、窗口缩放重算与 PNG 截图；
+  机身缩放由手机外壳的 CSS zoom 完成，Canvas 始终以 240px 设计宽度贴合屏幕。
 - **输入**：`input.ts` 键盘映射（默认方向键 / WASD 两套）、Pointer Events 坐标换算、
-  `InputQueue`、虚拟按键（软键 / 方向 / OK / 返回 / `*`）；`shortcuts.ts` 宿主控制
-  快捷键（Ctrl/Meta+Enter 启动或暂停、Ctrl+Backspace 重置、Ctrl+Shift+S 截图、
-  Ctrl+= / Ctrl+- 缩放）。
+  `InputQueue`；界面提供仿功能机的实体键盘（左右软键、方向键 / OK、返回 / 挂断、
+  数字 `0–9`、`*`、`#`），支持指针捕获与长按连发；侧边电源键熄灭 / 点亮屏幕，
+  音量键调节宿主音量；`shortcuts.ts` 宿主控制快捷键（Ctrl/Meta+Enter 启动或暂停、
+  Ctrl+Backspace 重置、Ctrl+Shift+S 截图、Ctrl+= / Ctrl+- 缩放）。焦点在输入框、
+  contenteditable 或 vConsole 面板内部时，键盘采集与宿主快捷键都会让位给控件本身。
 - **样本库**：`storage.ts` 按 OPFS → IndexedDB → 内存自动降级；支持文件选择与拖放
   导入 `.mrp`、保存 / 加载 / 删除。
 - **Lua / 真实 `.ext` ABI 会话**：`MrpSession` 对真实 `start.mr` 选择 Lua 路径并创建
@@ -35,12 +37,18 @@ MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允�
   `audio/mrp-audio-processor.js` 的 `MrpAudioQueue` 处理欠载 / 上溢并定期回报统计；
   Worker 协议通过 `audio`（`ArrayBuffer` transfer）/ `audio-stop` /
   `audio-volume` / `audio-enabled` 传递音频与宿主开关。
-- **界面**：运行控制（加载示例、选择文件、启动、暂停、继续、停止、重置、截图、设置）、
-  状态与故障横幅、可复制的诊断报告（寄存器 / 疑似调用栈 / 最近 API 调用 / 堆泄漏 /
-  Socket / API 黑盒追踪）、音频开关与统计（播放帧 / 欠载帧 / 上溢块）、离线徽标与提示、
-  顶栏 FPS 显示（`data-testid="fps"`，500ms 窗口）、响应式布局与安全区适配。
+- **界面**：默认只显示居中仿功能机手机外壳（CSS 绘制的屏幕、听筒、导航键、数字键盘
+  与侧键）和顶部图标工具栏（样本库与诊断、加载示例、选择文件、截图、熄屏、设置）。
+  启动 / 暂停 / 继续 / 停止 / 重置按钮因工具栏按钮过多暂时隐藏
+  （`SHOW_RUN_CONTROLS = false`，宿主快捷键仍可用）。样本库与可复制的诊断报告
+  （寄存器 / 疑似调用栈 / 最近 API 调用 / 堆泄漏 / Socket / API 黑盒追踪）放在右侧
+  抽屉，由工具栏按钮按需打开；设置对话框包含音频开关与统计（播放帧 / 欠载帧 /
+  上溢块）、键盘映射、缩放、vConsole 调试面板等。状态（状态、帧数、FPS、后端、音频、
+  离线，500ms FPS 窗口）保留在无障碍隐藏区并继续暴露既有 `data-testid`；提示改为页面
+  底部居中 toast，故障与错误横幅仅在有内容时显示；响应式布局与安全区适配。vConsole
+  默认关闭、动态加载、开关持久化到 `mrp:show-vconsole`；`?vconsole` 可临时开启。
 - **内置演示**：`public/samples/hello.mrp`（由 `pnpm demo:mrp` 生成）绘制蓝底、
-  红 / 绿块与白框；按任意键（`KEY_DOWN`）绘制黄色块，Esc / 虚拟「返回」退出。
+  红 / 绿块与白框；按任意键（`KEY_DOWN`）绘制黄色块，Esc / 手机「返回 / 挂断」键退出。
 
 ## 开发与构建
 
@@ -57,23 +65,27 @@ pnpm demo:mrp            # 重新生成 public/samples/hello.mrp
 构建后用静态服务器托管 `apps/web/dist`，无头 Chrome 打开页面应自动加载
 `hello.mrp` 并运行：
 
-1. 状态显示「运行中」，`canvas` 抽样像素 `(25,25)` 为红色、`(135,25)` 为绿色、
-   `(50,150)` 为蓝色；
+1. 状态镜像（`data-testid="state"`）为「运行中」，`canvas` 抽样像素 `(25,25)` 为红色、
+   `(135,25)` 为绿色、`(50,150)` 为蓝色；
 2. 发送 Enter `keydown` 后 `(25,145)` 变为黄色（`KEY_DOWN` 事件回调绘制）；
-3. 点击虚拟「返回」键后状态变为「已停止」，提示「应用已退出（退出码 0）」；
-4. 点击「复制报告」生成并可复制诊断文本；通过文件选择导入 `test/fixtures/synthetic.mrp`
-   后样本库列表新增该样本并变为「已就绪」；
+3. 点击手机右侧「返回 / 挂断」键后状态镜像变为「已停止」，底部 toast 提示「应用已退出
+   （退出码 0）」；
+4. 点击工具栏「样本库与诊断」打开抽屉，点击「复制报告」生成并可复制诊断文本；
+   通过文件选择导入 `test/fixtures/synthetic.mrp` 后样本库列表新增该样本并变为「已就绪」；
 5. Pages 模式下通过 `/game-emulator-mrp-js/` 子路径访问同样可加载 Worker 与样本。
-6. 设置面板切换「启用宿主音频输出」会清空播放队列并停止后续音频；离线事件触发顶栏
-   「离线」徽标与提示；
+6. 设置面板切换「启用宿主音频输出」会清空播放队列并停止后续音频；离线事件更新隐藏
+   状态镜像中的「离线」标记并显示底部 toast 提示；
 7. AudioWorklet 冒烟（可用 CDP 在页面内直接创建 `AudioContext` 并
    `audioWorklet.addModule('/assets/mrp-audio-processor-*.js')`）：推送 480 帧后统计
    `playedFrames=480`，超过 `maxQueuedFrames` 的块触发 `overrunChunks=1`。
+8. 默认加载不请求 vConsole；打开设置、切换「vConsole 调试面板」后才加载
+   `vconsole.min-*.js` 并出现右下角入口，刷新后开关保持；再次关闭只隐藏面板与入口；
+   在 vConsole 命令框输入 `1+1` 可正常得到数字，不会触发 Guest 按键或宿主快捷键。
 
 Node 端对应测试：`apps/web/test/display.test.ts`、`input.test.ts`、`storage.test.ts`、
 `emulator.test.ts`、`networkDriver.test.ts`、`audioOutput.test.ts`、
 `audioPipeline.test.ts`、`diagnosticsReport.test.ts`、`loop.test.ts`、
-`shortcuts.test.ts`，以及根目录 `test/demoSample.test.ts`。
+`shortcuts.test.ts`、`vconsole.test.ts`，以及根目录 `test/demoSample.test.ts`。
 
 ## 许可证
 
