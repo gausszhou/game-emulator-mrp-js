@@ -60,6 +60,17 @@ pnpm build:pages         # GitHub Pages 模式（base=/game-emulator-mrp-js/）
 pnpm demo:mrp            # 重新生成 public/samples/hello.mrp
 ```
 
+### 分包策略
+
+- 首屏只加载主入口、样式与 Vue 运行时（`vendor-vue`）；模拟器核心通过独立
+  `session.worker` 加载，不进入主线程首包。
+- 无 Worker 时的 `LocalEmulatorClient` 回退改为按需 `import()`（`localClient` chunk），
+  避免把 `@gausszhou/mrp` 与 vendored Unicorn Wasm 打进首屏主包。
+- vConsole 仍在打开设置开关后动态加载；`mrp-audio-processor` 作为 AudioWorklet
+  模块按需注册。
+- Worker 与本地回退 chunk 各自内嵌 Unicorn Wasm，体积本就超过 500 kB，且不在
+  首屏关键路径上，因此将 `chunkSizeWarningLimit` 调整为 1200 kB。
+
 ## 浏览器验收（Chrome DevTools Protocol 手动脚本）
 
 构建后用静态服务器托管 `apps/web/dist`，无头 Chrome 打开页面应自动加载

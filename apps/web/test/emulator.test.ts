@@ -18,11 +18,8 @@ import type {
   StateInfo,
 } from "../src/emulator/protocol.ts";
 import { SessionWorkerHost } from "../src/emulator/sessionHost.ts";
-import {
-  LocalEmulatorClient,
-  WorkerEmulatorClient,
-  type WorkerLike,
-} from "../src/emulator/client.ts";
+import { WorkerEmulatorClient, type WorkerLike } from "../src/emulator/client.ts";
+import { LocalEmulatorClient } from "../src/emulator/localClient.ts";
 
 const demoPath = join(
   import.meta.dirname,

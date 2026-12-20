@@ -50,5 +50,24 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: "dist",
     sourcemap: true,
+    // Worker（真实模拟器）与无 Worker 时的本地回退各自都是独立 chunk，
+    // 内含 vendored Unicorn Wasm（约 0.8 MB 源码/内嵌二进制），单块体积本就
+    // 超过默认 500 kB 阈值；它们都不在主线程首屏链路上，放宽阈值避免噪声告警。
+    chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      output: {
+        // 将 Vue 运行时拆到独立 vendor chunk，应用代码更新时不失效其缓存。
+        manualChunks(id) {
+          if (
+            id.includes("/node_modules/vue/") ||
+            id.includes("/node_modules/@vue/") ||
+            id.includes("/node_modules/.pnpm/vue@")
+          ) {
+            return "vendor-vue";
+          }
+          return undefined;
+        },
+      },
+    },
   },
 }));

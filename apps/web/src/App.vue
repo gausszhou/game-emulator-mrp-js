@@ -38,7 +38,6 @@ import {
   type SampleSummary,
 } from "./storage.ts";
 import {
-  LocalEmulatorClient,
   WorkerEmulatorClient,
   type ClientCallbacks,
   type EmulatorClient,
@@ -121,6 +120,7 @@ watch(showSettings, (open) => {
 const keymapOptions = Object.values(KEYMAP_PROFILES);
 
 let client: EmulatorClient | null = null;
+let disposed = false;
 let presenter: CanvasPresenter | null = null;
 let inputQueue = new InputQueue();
 let keyboardHandle: KeyboardInputHandle | null = null;
@@ -247,7 +247,7 @@ function createCallbacks(): ClientCallbacks {
   };
 }
 
-function createEmulatorClient(): EmulatorClient {
+async function createEmulatorClient(): Promise<EmulatorClient> {
   const callbacks = createCallbacks();
   try {
     if (typeof Worker !== "undefined") {
@@ -260,6 +260,8 @@ function createEmulatorClient(): EmulatorClient {
   } catch (error) {
     console.warn("无法创建模拟器 Worker，回退到本地会话：", error);
   }
+  // 本地回退会带入整个模拟器与 Unicorn Wasm，仅在没有 Worker 时按需加载。
+  const { LocalEmulatorClient } = await import("./emulator/localClient.ts");
   return new LocalEmulatorClient(callbacks);
 }
 
@@ -828,7 +830,12 @@ onMounted(async () => {
   audioSink.setEnabled(audioEnabled.value);
   applyAudioVolume();
   audioStatsTimer = window.setInterval(refreshAudioStats, 500);
-  client = createEmulatorClient();
+  const createdClient = await createEmulatorClient();
+  if (disposed) {
+    createdClient.dispose();
+    return;
+  }
+  client = createdClient;
   try {
     store = await openSampleLibrary();
     await refreshLibrary();
@@ -846,6 +853,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   cancelAnimationFrame(rafHandle);
   releaseActiveKeys();
   window.removeEventListener("resize", updateLayoutAndRedraw);
