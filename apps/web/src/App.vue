@@ -392,7 +392,6 @@ async function loadBytes(
   notice.value = null;
   try {
     const result = await client.load(bytes, {
-      frameInstructionBudget: 1_000_000,
       diagnosticsLimit: 60,
       ...options,
     });

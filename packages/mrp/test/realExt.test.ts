@@ -17,6 +17,7 @@ import {
   CODE_SIZE,
   REAL_EXT_TABLE_BASE,
   RealExtRuntime,
+  realExtensionSlotName,
 } from "../src/index.ts";
 import {
   FILE_INFO_HELPER_WORDS,
@@ -42,6 +43,17 @@ const LOAD_ENTRY_WORDS = [
 const SIMPLE_HELPER_WORDS = [
   0xe3a0_0000, // mov r0, #0
   0xe12f_ff1e, // bx lr
+];
+
+/** helper：调用真实固件槽 82 `mr_closeNetwork()` 并返回其结果。 */
+const CLOSE_NETWORK_HELPER_WORDS = [
+  0xe92d_4070, // push {r4, r5, r6, lr}
+  0xe1a0_5002, // mov r5, r2
+  0xe24f_4050, // sub r4, pc, #0x50 -> image+0
+  0xe594_4000, // ldr r4, [r4]       ; table
+  0xe594_4148, // ldr r4, [r4, #328] ; table[82] mr_closeNetwork
+  0xe12f_ff34, // blx r4
+  0xe8bd_8070, // pop {r4, r5, r6, pc}
 ];
 
 /**
@@ -170,6 +182,23 @@ describe("RealExtRuntime", () => {
       expect(() =>
         runtime.loadExtension({ pointer: oversizedPointer, length: CODE_SIZE + 1 }, 0),
       ).toThrow(/超过代码区上限/);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("按真实固件槽表登记网络槽 82 并提供可调用实现", async () => {
+    expect(realExtensionSlotName(81)).toBe("mr_initNetwork");
+    expect(realExtensionSlotName(82)).toBe("mr_closeNetwork");
+    const runtime = await RealExtRuntime.create({
+      filesystem: { read: () => undefined },
+    });
+    try {
+      const image = buildMinimalExt(CLOSE_NETWORK_HELPER_WORDS);
+      runtime.loadExtension({ bytes: image, length: image.length }, 0);
+      const call = runtime.callExtension({ bytes: new Uint8Array(0), length: 0 }, 0);
+      // 当前未接入真实网络：与参考 vmrp 的无网络构建一致，返回 MR_FAILED。
+      expect(call.returnValue >>> 0).toBe(0xffff_ffff);
     } finally {
       runtime.close();
     }

@@ -60,7 +60,10 @@ import {
 import { ApiTracer, type ApiTraceReport } from "./apiTracer.ts";
 import { LuaBudgetError } from "./lua/value.ts";
 import { LuaSessionBackend, type LuaSessionDiagnostics } from "./lua/sessionBackend.ts";
-import type { RealExtGlyphProvider } from "./realExt.ts";
+import {
+  RealExtBudgetError,
+  type RealExtGlyphProvider,
+} from "./realExt.ts";
 
 /** 会话状态机。 */
 export type SessionState = "ready" | "running" | "paused" | "stopped" | "faulted";
@@ -175,8 +178,18 @@ export interface MrpSessionOptions {
   readonly networkPoller?: () => void;
   /** 每帧输入来源（在 `enqueueInput` 的事件之后采集）。 */
   readonly inputSource?: InputSource;
-  /** 主程序 / 每个 Guest 回调 / 每帧回调入口的指令预算，默认 1,000,000。 */
+  /**
+   * 主程序 / 每个 Guest 回调 / 每帧回调入口的指令预算，默认 8,000,000。
+   * 真实应用可能在某一次定时器回调里完成首屏资源解压 / 解密，预算过低会
+   * 在正常加载阶段误判为死循环；提高默认值仍保留有限的上限保护。
+   */
   readonly frameInstructionBudget?: number;
+  /**
+   * 启动阶段（`start()` 执行主程序与真实扩展初始化）的指令预算，默认
+   * 64,000,000。真实应用可能在启动时一次性解压 / 解密大量资源，启动预算
+   * 只用于这一阶段，进入帧循环后恢复为 `frameInstructionBudget`。
+   */
+  readonly startupInstructionBudget?: number;
   /** 每帧最多派发的重入排队事件数，默认 256。 */
   readonly maxEventsPerFrame?: number;
   /** 诊断保留的最近 API 调用条数，默认 50。 */
@@ -189,7 +202,8 @@ export interface MrpSessionOptions {
   readonly onFrame?: (frame: MrpFrameResult) => void;
 }
 
-const DEFAULT_FRAME_INSTRUCTION_BUDGET = 1_000_000;
+const DEFAULT_FRAME_INSTRUCTION_BUDGET = 8_000_000;
+const DEFAULT_STARTUP_INSTRUCTION_BUDGET = 64_000_000;
 const DEFAULT_MAX_EVENTS_PER_FRAME = 256;
 const DEFAULT_DIAGNOSTICS_LIMIT = 50;
 const DEFAULT_DRIVE_INTERVAL_MS = 16;
@@ -490,6 +504,15 @@ export class MrpSession {
         `maxEventsPerFrame 必须是正整数：${String(options.maxEventsPerFrame)}`,
       );
     }
+    if (
+      options.startupInstructionBudget !== undefined &&
+      (!Number.isInteger(options.startupInstructionBudget) ||
+        options.startupInstructionBudget <= 0)
+    ) {
+      throw new RangeError(
+        `startupInstructionBudget 必须是正整数：${String(options.startupInstructionBudget)}`,
+      );
+    }
     const clock = options.clock ?? createDefaultClock();
     const tracer = new ApiTracer();
     const bridge = await AbiBridge.create({
@@ -524,6 +547,8 @@ export class MrpSession {
           clock: () => clock.now(),
           instructionBudget:
             options.frameInstructionBudget ?? DEFAULT_FRAME_INSTRUCTION_BUDGET,
+          startupInstructionBudget:
+            options.startupInstructionBudget ?? DEFAULT_STARTUP_INSTRUCTION_BUDGET,
           width: options.width ?? (packageValue.header.screenWidth || 240),
           height: options.height ?? (packageValue.header.screenHeight || 320),
           diagnosticsLimit:
@@ -1157,14 +1182,20 @@ export class MrpSession {
     } catch {
       snapshot = emptyRegisterSnapshot();
     }
-    if (error instanceof LuaBudgetError) {
+    if (error instanceof LuaBudgetError || error instanceof RealExtBudgetError) {
+      const pc =
+        error instanceof RealExtBudgetError ? error.pc >>> 0 : snapshot.pc;
+      const mode = snapshot.mode;
       this.#fault = {
         kind: "budget",
-        message: `${error.message}（预算 ${this.#frameInstructionBudget} 条指令）`,
+        message:
+          error instanceof RealExtBudgetError
+            ? error.message
+            : `${error.message}（预算 ${this.#frameInstructionBudget} 条指令）`,
         codeName: "MRP_ERR_BUDGET",
-        pc: snapshot.pc,
-        mode: snapshot.mode,
-        snapshot,
+        pc,
+        mode,
+        snapshot: { ...snapshot, pc, mode },
       };
     } else {
       this.#fault = {

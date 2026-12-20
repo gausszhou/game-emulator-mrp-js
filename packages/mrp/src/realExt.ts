@@ -153,19 +153,50 @@ const REAL_EXT_SLOT_NAMES: Readonly<Record<number, string>> = {
   48: "mr_rename",
   49: "mr_mkDir",
   50: "mr_rmDir",
+  51: "mr_findStart",
+  52: "mr_findGetNext",
+  53: "mr_findStop",
   54: "mr_exit",
   55: "mr_startShake",
   56: "mr_stopShake",
   57: "mr_playSound",
   58: "mr_stopSound",
-  59: "mr_playSoundEx",
-  60: "mr_stopSoundEx",
-  61: "mr_initNetwork",
-  62: "mr_closeNetwork",
+  59: "mr_sendSms",
+  60: "mr_call",
+  61: "mr_getNetworkID",
+  62: "mr_connectWAP",
+  63: "mr_menuCreate",
+  64: "mr_menuSetItem",
+  65: "mr_menuShow",
+  67: "mr_menuRelease",
+  68: "mr_menuRefresh",
+  69: "mr_dialogCreate",
+  70: "mr_dialogRelease",
+  71: "mr_dialogRefresh",
+  72: "mr_textCreate",
+  73: "mr_textRelease",
+  74: "mr_textRefresh",
+  75: "mr_editCreate",
+  76: "mr_editRelease",
+  77: "mr_editGetText",
+  78: "mr_winCreate",
+  79: "mr_winRelease",
   80: "mr_getScreenInfo",
+  81: "mr_initNetwork",
+  82: "mr_closeNetwork",
+  83: "mr_getHostByName",
+  84: "mr_socket",
+  85: "mr_connect",
+  86: "mr_closeSocket",
+  87: "mr_recv",
+  88: "mr_recvfrom",
+  89: "mr_send",
+  90: "mr_sendto",
   113: "mr_md5_init",
   114: "mr_md5_append",
   115: "mr_md5_finish",
+  116: "_mr_load_sms_cfg",
+  117: "_mr_save_sms_cfg",
   118: "DispUpEx",
   119: "DrawPoint",
   120: "DrawBitmap",
@@ -180,8 +211,23 @@ const REAL_EXT_SLOT_NAMES: Readonly<Record<number, string>> = {
   129: "EffSetCon",
   130: "mr_TestCom",
   131: "mr_TestCom1",
+  132: "c2u",
   133: "mr_div",
   134: "mr_mod",
+  135: "LG_mem_min",
+  136: "LG_mem_top",
+  137: "mr_updcrc",
+  138: "start_fileparameter",
+  139: "mr_sms_return_flag",
+  140: "mr_sms_return_val",
+  141: "mr_unzip",
+  142: "mr_exit_cb",
+  143: "mr_exit_cb_data",
+  144: "mr_entry",
+  145: "mr_platDrawChar",
+  146: "LG_mem_free",
+  147: "mr_transbitmapDraw",
+  148: "mr_drawRegion",
 };
 
 /** 返回函数槽的可读名称；未登记返回 undefined（由追踪器计为未知 API）。 */
@@ -437,7 +483,7 @@ export class RealExtRuntime
   readonly #heap: HeapAllocator;
   readonly #clock: () => number;
   readonly #dateTime: () => Date;
-  readonly #instructionBudget: number;
+  #instructionBudget: number;
   readonly #maxInputBytes: number;
   readonly #maxOutputBytes: number;
   readonly #maxPointerBytes: number;
@@ -576,6 +622,16 @@ export class RealExtRuntime
 
   get printedOutput(): readonly string[] {
     return [...this.#printed];
+  }
+
+  /**
+   * 临时调整后续 Guest 入口（Host → Guest）的指令预算。
+   *
+   * 会话启动阶段可能执行一次性资源初始化，耗时远高于普通帧回调；调用方
+   * 可在此期间切换为启动预算，结束后恢复帧预算。始终要求正整数。
+   */
+  setInstructionBudget(limit: number): void {
+    this.#instructionBudget = positiveInteger(limit, DEFAULT_REAL_EXT_INSTRUCTION_BUDGET);
   }
 
   get currentFunctionPointer(): number | undefined {
@@ -1378,6 +1434,11 @@ export class RealExtRuntime
     this.#registerSlot(48, (call) => this.#fileRename(call.context));
     this.#registerSlot(49, () => 0);
     this.#registerSlot(50, () => 0);
+    // 目录枚举、菜单 / 对话框 / 输入框等宿主 UI 与网络能力尚未完整接入；
+    // 这里先按参考固件返回失败 / 忽略，避免启动阶段因未登记槽而直接崩溃。
+    this.#registerSlot(51, () => -1);
+    this.#registerSlot(52, () => -1);
+    this.#registerSlot(53, () => 0);
     this.#registerSlot(54, () => {
       this.#exited = true;
       this.cpu.emuStop();
@@ -1391,7 +1452,33 @@ export class RealExtRuntime
     this.#registerSlot(60, () => 0);
     this.#registerSlot(61, () => 0);
     this.#registerSlot(62, () => 0);
+    this.#registerSlot(63, () => -1);
+    this.#registerSlot(64, () => -1);
+    this.#registerSlot(65, () => 1);
+    this.#registerSlot(67, () => 1);
+    this.#registerSlot(68, () => 1);
+    this.#registerSlot(69, () => -1);
+    this.#registerSlot(70, () => 0);
+    this.#registerSlot(71, () => 0);
+    this.#registerSlot(72, () => -1);
+    this.#registerSlot(73, () => 0);
+    this.#registerSlot(74, () => 0);
+    this.#registerSlot(75, () => -1);
+    this.#registerSlot(76, () => 0);
+    this.#registerSlot(77, () => 0);
+    this.#registerSlot(78, () => 1);
+    this.#registerSlot(79, () => 1);
     this.#registerSlot(80, (call) => this.#getScreenInfo(call.context));
+    this.#registerSlot(81, () => -1);
+    this.#registerSlot(82, () => -1);
+    this.#registerSlot(83, () => -1);
+    this.#registerSlot(84, () => -1);
+    this.#registerSlot(85, () => -1);
+    this.#registerSlot(86, () => -1);
+    this.#registerSlot(87, () => -1);
+    this.#registerSlot(88, () => -1);
+    this.#registerSlot(89, () => -1);
+    this.#registerSlot(90, () => -1);
     this.#registerSlot(113, (call) => this.#md5InitSlot(call.context));
     this.#registerSlot(114, (call) => this.#md5AppendSlot(call.context));
     this.#registerSlot(115, (call) => this.#md5FinishSlot(call.context));

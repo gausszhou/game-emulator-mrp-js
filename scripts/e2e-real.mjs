@@ -52,7 +52,7 @@ try {
     optionValue("--sample", ".tmp/roms/植物大战僵尸.mrp"),
   );
   maxFrames = Number(optionValue("--frames", "120"));
-  budget = Number(optionValue("--budget", "1000000"));
+  budget = Number(optionValue("--budget", "8000000"));
   press = args.includes("--press")
     ? Number(optionValue("--press", ""))
     : undefined;

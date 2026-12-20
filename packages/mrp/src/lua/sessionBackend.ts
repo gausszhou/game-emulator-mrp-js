@@ -41,6 +41,8 @@ export interface LuaSessionBackendOptions {
   readonly clock: () => number;
   /** 每次 Lua / 扩展调用的指令预算。 */
   readonly instructionBudget: number;
+  /** 启动阶段的指令预算；省略时与 `instructionBudget` 相同。 */
+  readonly startupInstructionBudget?: number;
   readonly width: number;
   readonly height: number;
   /** 保留的最近真实槽调用条数；0 表示不保留。 */
@@ -156,11 +158,13 @@ export class LuaSessionBackend {
   readonly #startMr: Uint8Array;
   readonly #extensionNames: readonly string[];
   readonly #instructionBudget: number;
+  readonly #startupInstructionBudget: number;
   readonly #recentCalls: ApiCallRecord[] = [];
   #disposed = false;
 
   private constructor(
     instructionBudget: number,
+    startupInstructionBudget: number,
     startMr: Uint8Array,
     extensionNames: readonly string[],
     clockBase: number,
@@ -170,6 +174,7 @@ export class LuaSessionBackend {
     recentCalls: ApiCallRecord[],
   ) {
     this.#instructionBudget = instructionBudget;
+    this.#startupInstructionBudget = startupInstructionBudget;
     this.#startMr = startMr;
     this.#extensionNames = extensionNames;
     this.#clockBase = clockBase;
@@ -308,6 +313,7 @@ export class LuaSessionBackend {
       }).install();
       return new LuaSessionBackend(
         options.instructionBudget,
+        options.startupInstructionBudget ?? options.instructionBudget,
         startMr,
         extensionNames,
         clockBase,
@@ -382,7 +388,14 @@ export class LuaSessionBackend {
   }
 
   start(): void {
-    this.#vm.execute(this.#startMr, [], this.#instructionBudget);
+    // 启动阶段一次性初始化可能远高于帧回调预算；仅在该阶段放宽真实扩展
+    // Guest 入口预算，进入帧循环后恢复。
+    this.#realExt.setInstructionBudget(this.#startupInstructionBudget);
+    try {
+      this.#vm.execute(this.#startMr, [], this.#startupInstructionBudget);
+    } finally {
+      this.#realExt.setInstructionBudget(this.#instructionBudget);
+    }
   }
 
   poll(now: number): { readonly firmwareTimer: boolean; readonly extensionTimer: boolean } {

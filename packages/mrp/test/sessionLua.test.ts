@@ -75,6 +75,33 @@ function buildDrawExtension(): Uint8Array {
   return image;
 }
 
+/**
+ * 忙碌 helper：循环约 0x10000 次（约 13 万条 ARM 指令），用于验证启动阶段
+ * 可使用独立预算，而进入帧循环后仍受帧预算限制。
+ */
+const BUSY_HELPER_WORDS = [
+  0xe92d_4010, // push {r4, lr}
+  0xe3a0_4010, // mov r4, #0x10
+  0xe1a0_4604, // mov r4, r4, lsl #12 -> 0x10000
+  0xe254_4001, // subs r4, r4, #1
+  0x1aff_fffd, // bne loop
+  0xe3a0_0000, // mov r0, #0
+  0xe8bd_8010, // pop {r4, pc}
+];
+
+function buildBusyExtension(): Uint8Array {
+  const image = new Uint8Array(DRAW_EXT_IMAGE_SIZE);
+  const view = new DataView(image.buffer);
+  image.set(new TextEncoder().encode("MRPGCMAP"), 0);
+  DRAW_LOAD_ENTRY_WORDS.forEach((word, index) => {
+    view.setUint32(8 + index * 4, word, true);
+  });
+  BUSY_HELPER_WORDS.forEach((word, index) => {
+    view.setUint32(0x40 + index * 4, word, true);
+  });
+  return image;
+}
+
 function bytesAsLuaString(bytes: Uint8Array): string {
   let text = "";
   for (const byte of bytes) text += String.fromCharCode(byte);
@@ -248,6 +275,65 @@ describe("MrpSession：Lua / 真实 ABI 路径", () => {
         height: 1,
       });
       expect(session.runtime.framebuffer.getPixel(10, 20)).toBe(0xf800);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it("启动阶段使用独立预算，进入帧循环后恢复帧预算", async () => {
+    const extension = buildBusyExtension();
+    const startMr = encodeLuaChunk({
+      maxStackSize: 5,
+      constants: [
+        { type: "string", value: "_strCom" },
+        { type: "number", value: 800 },
+        { type: "string", value: bytesAsLuaString(extension) },
+        { type: "number", value: 0 },
+        { type: "number", value: 801 },
+        { type: "string", value: "start" },
+        { type: "number", value: 1 },
+      ],
+      code: [
+        encodeABx("GETGLOBAL", 0, 0),
+        encodeABx("LOADK", 1, 1),
+        encodeABx("LOADK", 2, 2),
+        encodeABx("LOADK", 3, 3),
+        encodeABC("CALL", 0, 4, 1),
+        encodeABx("GETGLOBAL", 0, 0),
+        encodeABx("LOADK", 1, 4),
+        encodeABx("LOADK", 2, 5),
+        encodeABx("LOADK", 3, 6),
+        encodeABC("CALL", 0, 4, 1),
+        encodeABC("RETURN", 0, 1, 0),
+      ],
+    });
+    const packageBytes = buildSyntheticPackage([
+      { name: "start.mr", data: startMr },
+      { name: "busy.ext", data: extension },
+    ]);
+    let now = 0;
+    const session = await MrpSession.create({
+      packageBytes,
+      clock: { now: () => now },
+      frameInstructionBudget: 100_000,
+      startupInstructionBudget: 500_000,
+    });
+    try {
+      session.start();
+      expect(session.state).toBe("running");
+      expect(session.fault).toBeUndefined();
+      expect(session.diagnostics().lua?.extensionGuestCalls).toBeGreaterThan(0);
+
+      // 帧循环中再次进入同一 helper，此时应受 100,000 帧预算限制。
+      session.enqueueInput(
+        { kind: "keydown", code: 112 },
+        { kind: "keyup", code: 112 },
+      );
+      now += 16;
+      const frame = session.step(now);
+      expect(frame.fault?.kind).toBe("budget");
+      expect(frame.budgetExceeded).toBe(true);
+      expect(session.state).toBe("faulted");
     } finally {
       session.dispose();
     }
