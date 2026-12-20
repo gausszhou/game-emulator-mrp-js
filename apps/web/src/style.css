@@ -15,9 +15,9 @@
   font-family:
     system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans CJK SC",
     "PingFang SC", "Microsoft YaHei", sans-serif;
-  background-color: #f2f4f1;
+  background-color: #ffffff;
   color: #1e2521;
-  --bg: #f2f4f1;
+  --bg: #ffffff;
   --surface: #ffffff;
   --surface-soft: #f7f9f7;
   --line: #e0e6e1;
@@ -54,10 +54,7 @@ body,
 
 body {
   min-height: 100dvh;
-  background:
-    radial-gradient(circle at 50% -8%, rgba(255, 255, 255, 0.96), transparent 46%),
-    linear-gradient(180deg, #f4f6f3 0%, #eef1ed 100%);
-  background-attachment: fixed;
+  background: #ffffff;
   color: var(--ink);
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
