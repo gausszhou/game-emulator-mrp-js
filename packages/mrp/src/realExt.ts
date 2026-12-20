@@ -85,7 +85,9 @@ const MAX_CSTRING_BYTES = 1 * 1024 * 1024;
 const MAX_FORMAT_OUTPUT = 1 * 1024 * 1024;
 const DEFAULT_MAX_INPUT_BYTES = 256 * 1024;
 const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
-const DEFAULT_MAX_POINTER_BYTES = 4 * 1024 * 1024;
+// 字符串 / 文件指针同样是 guest 堆内的分配；上限不再额外压到 4 MiB，
+// 而由 8 MiB 的 guest 堆本身约束，避免长流程中合法文件缓冲区被提前判错。
+const DEFAULT_MAX_POINTER_BYTES = HEAP_SIZE;
 const DEFAULT_MAX_FILE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_PRINT_CHARS = 64 * 1024;
 const REAL_SLOT_STACK_ARG_COUNT = 8;
@@ -506,6 +508,7 @@ export class RealExtRuntime
   readonly #fileHandles = new Map<number, RealFileHandle>();
   readonly #fileCache = new Map<string, Uint8Array>();
   readonly #pointerLengths = new Map<number, number>();
+  readonly #pointerAllocations = new Map<number, number>();
   readonly #printed: string[] = [];
   readonly #glyphCache = new Map<number, RealExtGlyph>();
 
@@ -622,6 +625,16 @@ export class RealExtRuntime
 
   get printedOutput(): readonly string[] {
     return [...this.#printed];
+  }
+
+  /** 已登记字符串 / 文件指针占用字节数（诊断用）。 */
+  get registeredPointerBytes(): number {
+    return this.#pointerBytesUsed;
+  }
+
+  /** 字符串 / 文件指针区上限字节数。 */
+  get maxRegisteredPointerBytes(): number {
+    return this.#maxPointerBytes;
   }
 
   /**
@@ -786,14 +799,15 @@ export class RealExtRuntime
   register(bytes: Uint8Array): number {
     this.#assertUsable();
     const size = bytes.length === 0 ? 1 : bytes.length;
-    if (this.#pointerBytesUsed + bytes.length > this.#maxPointerBytes) {
+    if (this.#pointerBytesUsed + size > this.#maxPointerBytes) {
       throw new RealExtError("guest 字符串指针区超出上限", "HEAP");
     }
     const pointer = this.#malloc(size);
     if (bytes.length > 0) {
       this.cpu.writeMemory(pointer, bytes);
     }
-    this.#pointerBytesUsed += bytes.length;
+    this.#pointerBytesUsed += size;
+    this.#pointerAllocations.set(pointer, size);
     this.#pointerLengths.set(pointer, bytes.length);
     return pointer;
   }
@@ -813,6 +827,7 @@ export class RealExtRuntime
       this.cpu.writeMemory((pointer + contentSize) >>> 0, new Uint8Array(padding));
     }
     this.#pointerBytesUsed += allocationSize;
+    this.#pointerAllocations.set(pointer, allocationSize);
     this.#pointerLengths.set(pointer, bytes.length);
     return pointer;
   }
@@ -1332,6 +1347,12 @@ export class RealExtRuntime
 
   #free(pointer: number): void {
     if (pointer === 0) return;
+    const registeredSize = this.#pointerAllocations.get(pointer >>> 0);
+    if (registeredSize !== undefined) {
+      this.#pointerAllocations.delete(pointer >>> 0);
+      this.#pointerLengths.delete(pointer >>> 0);
+      this.#pointerBytesUsed = Math.max(0, this.#pointerBytesUsed - registeredSize);
+    }
     try {
       this.#heap.free(pointer);
     } catch (error) {
@@ -1469,16 +1490,18 @@ export class RealExtRuntime
     this.#registerSlot(78, () => 1);
     this.#registerSlot(79, () => 1);
     this.#registerSlot(80, (call) => this.#getScreenInfo(call.context));
-    this.#registerSlot(81, () => -1);
-    this.#registerSlot(82, () => -1);
-    this.#registerSlot(83, () => -1);
-    this.#registerSlot(84, () => -1);
-    this.#registerSlot(85, () => -1);
-    this.#registerSlot(86, () => -1);
-    this.#registerSlot(87, () => -1);
-    this.#registerSlot(88, () => -1);
-    this.#registerSlot(89, () => -1);
-    this.#registerSlot(90, () => -1);
+    // 离线环境没有真实网络：短信 / 拨号与网络初始化假装成功，让依赖它们才能继续的
+    // 应用（例如幻想三国的拨号流程）越过提示，而不是停在“拨号失败”。
+    this.#registerSlot(81, () => 0);
+    this.#registerSlot(82, () => 0);
+    this.#registerSlot(83, () => 0);
+    this.#registerSlot(84, () => 1);
+    this.#registerSlot(85, () => 0);
+    this.#registerSlot(86, () => 0);
+    this.#registerSlot(87, () => 0);
+    this.#registerSlot(88, () => 0);
+    this.#registerSlot(89, (call) => call.context.arg(2) | 0);
+    this.#registerSlot(90, (call) => call.context.arg(2) | 0);
     this.#registerSlot(113, (call) => this.#md5InitSlot(call.context));
     this.#registerSlot(114, (call) => this.#md5AppendSlot(call.context));
     this.#registerSlot(115, (call) => this.#md5FinishSlot(call.context));

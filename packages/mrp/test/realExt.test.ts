@@ -187,7 +187,7 @@ describe("RealExtRuntime", () => {
     }
   });
 
-  it("按真实固件槽表登记网络槽 82 并提供可调用实现", async () => {
+  it("按真实固件槽表登记网络槽 82 并提供假装成功的可调用实现", async () => {
     expect(realExtensionSlotName(81)).toBe("mr_initNetwork");
     expect(realExtensionSlotName(82)).toBe("mr_closeNetwork");
     const runtime = await RealExtRuntime.create({
@@ -197,8 +197,8 @@ describe("RealExtRuntime", () => {
       const image = buildMinimalExt(CLOSE_NETWORK_HELPER_WORDS);
       runtime.loadExtension({ bytes: image, length: image.length }, 0);
       const call = runtime.callExtension({ bytes: new Uint8Array(0), length: 0 }, 0);
-      // 当前未接入真实网络：与参考 vmrp 的无网络构建一致，返回 MR_FAILED。
-      expect(call.returnValue >>> 0).toBe(0xffff_ffff);
+      // 未接入真实网络时假装成功，避免真实应用停在拨号失败提示。
+      expect(call.returnValue >>> 0).toBe(0);
     } finally {
       runtime.close();
     }

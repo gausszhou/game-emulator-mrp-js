@@ -68,6 +68,8 @@ export interface LuaSessionDiagnostics {
   readonly extensionTimerRunning: boolean;
   readonly firmwareTimerRunning: boolean;
   readonly printedOutput: readonly string[];
+  /** 真实扩展登记的 guest 字符串 / 文件指针占用字节数（诊断用）。 */
+  readonly registeredPointerBytes?: number;
   readonly main: string;
   readonly extensions: readonly string[];
 }
@@ -382,6 +384,7 @@ export class LuaSessionBackend {
       extensionTimerRunning: this.#realExt.timerState.running,
       firmwareTimerRunning: this.#firmware.timerState.running,
       printedOutput: this.#realExt.printedOutput,
+      registeredPointerBytes: this.#realExt.registeredPointerBytes,
       main: "start.mr",
       extensions: this.#extensionNames,
     };
