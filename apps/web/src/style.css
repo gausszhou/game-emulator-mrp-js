@@ -130,6 +130,35 @@ p {
   flex-direction: column;
 }
 
+.app--device-center .workspace {
+  align-items: center;
+}
+
+.app--device-bottom .workspace {
+  align-items: flex-end;
+}
+
+.debug-fps {
+  position: fixed;
+  top: 10px;
+  left: 12px;
+  z-index: 90;
+  margin: 0;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(20, 28, 23, 0.78);
+  color: #e8f5ec;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.show-hits .device .key,
+.show-hits .device__side-key {
+  outline: 1px dashed rgba(255, 214, 102, 0.8);
+  outline-offset: 1px;
+}
+
 /* ---------- 隐藏的运行状态镜像（供读屏与测试读取） ---------- */
 .badge {
   padding: 0.22rem 0.6rem;
@@ -547,6 +576,38 @@ p {
   background: #9fe0b6;
 }
 
+.os-home {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  text-align: center;
+}
+
+.os-home__time {
+  color: #e8f5ec;
+  font-size: 34px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 300;
+  letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+.os-home__date {
+  color: #b9e6c9;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.os-home__hint {
+  margin: 18px 0 0;
+  color: #93ad9c;
+  font-size: 7px;
+}
+
 .os-shell__heading {
   display: flex;
   align-items: baseline;
@@ -635,6 +696,99 @@ p {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
+}
+
+.os-store {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 7px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.os-store::-webkit-scrollbar {
+  display: none;
+}
+
+.os-store-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #dcefe2;
+  text-align: left;
+  box-shadow: none;
+}
+
+.os-store-item:hover:not(:disabled) {
+  border-color: rgba(159, 224, 182, 0.35);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.os-store-item--selected,
+.os-store-item--selected:hover:not(:disabled) {
+  border-color: #8fd6aa;
+  background: rgba(143, 214, 170, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(143, 214, 170, 0.25);
+}
+
+.os-store-item__icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  background: linear-gradient(
+    145deg,
+    hsl(var(--app-hue, 140) 45% 42%),
+    hsl(var(--app-hue, 140) 50% 28%)
+  );
+  color: #fff;
+  font-size: 8px;
+  font-weight: 800;
+}
+
+.os-store-item__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.os-store-item__name {
+  overflow: hidden;
+  font-size: 8px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.os-store-item__status {
+  overflow: hidden;
+  color: #93ad9c;
+  font-size: 6.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.os-store-item__action {
+  flex: 0 0 auto;
+  padding: 2px 4px;
+  border: 1px solid rgba(159, 224, 182, 0.35);
+  border-radius: 4px;
+  color: #cdebd8;
+  font-size: 6.5px;
+  font-weight: 700;
 }
 
 .os-shell__hint {
@@ -1179,30 +1333,45 @@ p {
   letter-spacing: 0.12em;
 }
 
-.settings-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px 16px;
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 10px 0;
 }
 
-.settings-grid label {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+.settings-row > span {
+  flex: 0 0 auto;
   color: #3f4b44;
   font-size: 0.78rem;
 }
 
-.settings-grid label.check {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
+.settings-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
 }
 
-.settings-grid input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--accent);
+.settings-group-button {
+  padding: 0.28rem 0.56rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 0.72rem;
+}
+
+.settings-group-button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.settings-group-button--active {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent-strong);
+  font-weight: 700;
 }
 
 .settings-switch-row {
@@ -1370,9 +1539,6 @@ p {
     padding-left: 14px;
   }
 
-  .settings-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 360px) {

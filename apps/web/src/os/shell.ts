@@ -15,17 +15,16 @@ import type { SampleSummary } from "../storage.ts";
 /** 桌面九宫格列数。 */
 export const OS_GRID_COLUMNS = 3;
 
-export const OS_BUNDLED_APP_KEY = "bundled:hello";
-export const OS_BUNDLED_APP_NAME = "内置示例";
-export const OS_BUNDLED_FILE_NAME = "hello.mrp";
+export const OS_STORE_APP_KEY = "store:apps";
+export const OS_STORE_APP_NAME = "应用商店";
 
 export type OsAppSource =
-  | { readonly kind: "bundled" }
+  | { readonly kind: "store" }
   | { readonly kind: "sample"; readonly sampleId: string };
 
-/** 桌面上可启动的一个应用（内置示例或样本库中的 `.mrp`）。 */
+/** 桌面上可启动的一个应用（应用商店或样本库中的 `.mrp`）。 */
 export interface OsApp {
-  /** 稳定标识：`bundled:hello` 或 `sample:<id>`。 */
+  /** 稳定标识：`store:apps` 或 `sample:<id>`。 */
   readonly key: string;
   /** 桌面显示名（去掉 `.mrp` 后缀）。 */
   readonly name: string;
@@ -42,6 +41,7 @@ export type OsMenuActionId =
   | "import"
   | "delete"
   | "refresh"
+  | "home"
   | "exit-os";
 
 export interface OsMenuAction {
@@ -58,14 +58,14 @@ export function displayNameFromFileName(fileName: string): string {
   return withoutExtension.length > 0 ? withoutExtension : trimmed;
 }
 
-/** 把样本库映射成 OS 桌面应用：内置示例固定在第一项，其后是样本库（保持给定顺序）。 */
+/** 把样本库映射成 OS 应用列表：应用商店固定首位，其后是样本库（保持给定顺序）。 */
 export function buildOsApps(samples: readonly SampleSummary[]): OsApp[] {
   return [
     {
-      key: OS_BUNDLED_APP_KEY,
-      name: OS_BUNDLED_APP_NAME,
-      fileName: OS_BUNDLED_FILE_NAME,
-      source: { kind: "bundled" },
+      key: OS_STORE_APP_KEY,
+      name: OS_STORE_APP_NAME,
+      fileName: "",
+      source: { kind: "store" },
     },
     ...samples.map((sample): OsApp => ({
       key: `sample:${sample.id}`,
@@ -111,13 +111,19 @@ export function moveOsSelection(
 /** 软键菜单动作：打开 / 导入必选，删除仅在选中样本库应用时出现。 */
 export function osMenuActionsFor(app: OsApp | undefined): OsMenuAction[] {
   const actions: OsMenuAction[] = [];
-  if (app !== undefined) actions.push({ id: "open", label: "打开应用" });
+  if (app !== undefined) {
+    actions.push({
+      id: "open",
+      label: app.source.kind === "store" ? "打开应用商店" : "打开应用",
+    });
+  }
   actions.push({ id: "import", label: "导入 .mrp" });
   if (app?.source.kind === "sample") {
     actions.push({ id: "delete", label: "删除应用", danger: true });
   }
   actions.push({ id: "refresh", label: "刷新列表" });
-  actions.push({ id: "exit-os", label: "退出 OS 模式" });
+  actions.push({ id: "home", label: "返回主页" });
+  actions.push({ id: "exit-os", label: "退出功能机系统模式" });
   return actions;
 }
 
@@ -156,4 +162,11 @@ export function formatOsClock(date: Date): string {
   const hours = String(date.getHours()).padStart(2, "0");
   const minutes = String(date.getMinutes()).padStart(2, "0");
   return `${hours}:${minutes}`;
+}
+
+const OS_WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"] as const;
+
+/** 主页日期 `M月D日 周X`。 */
+export function formatOsDate(date: Date): string {
+  return `${date.getMonth() + 1}月${date.getDate()}日 周${OS_WEEKDAYS[date.getDay()]}`;
 }

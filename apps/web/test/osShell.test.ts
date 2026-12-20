@@ -13,10 +13,11 @@ import {
   buildOsApps,
   displayNameFromFileName,
   formatOsClock,
+  formatOsDate,
   moveOsMenuSelection,
   moveOsSelection,
-  OS_BUNDLED_APP_KEY,
   OS_GRID_COLUMNS,
+  OS_STORE_APP_KEY,
   osMenuActionsFor,
 } from "../src/os/shell.ts";
 import type { SampleSummary } from "../src/storage.ts";
@@ -27,15 +28,15 @@ const samples: SampleSummary[] = [
 ];
 
 describe("OS 应用列表", () => {
-  it("内置示例固定在首位，样本库应用去掉 .mrp 后缀并保留顺序", () => {
+  it("应用商店固定在首位，样本库应用去掉 .mrp 后缀并保留顺序", () => {
     const apps = buildOsApps(samples);
     expect(apps.map((app) => app.key)).toEqual([
-      OS_BUNDLED_APP_KEY,
+      OS_STORE_APP_KEY,
       "sample:s-a",
       "sample:s-b",
     ]);
-    expect(apps[0]?.name).toBe("内置示例");
-    expect(apps[0]?.source).toEqual({ kind: "bundled" });
+    expect(apps[0]?.name).toBe("应用商店");
+    expect(apps[0]?.source).toEqual({ kind: "store" });
     expect(apps[1]?.name).toBe("植物大战僵尸");
     expect(apps[1]?.fileName).toBe("植物大战僵尸.mrp");
     expect(apps[1]?.size).toBe(267045);
@@ -76,13 +77,14 @@ describe("OS 九宫格选择", () => {
 });
 
 describe("OS 软键菜单", () => {
-  it("内置示例不能删除，样本库应用可以删除", () => {
-    const [bundled, sample] = buildOsApps(samples);
-    expect(osMenuActionsFor(bundled).map((action) => action.id)).toEqual([
-      "open",
-      "import",
-      "refresh",
-      "exit-os",
+  it("应用商店不能删除，样本库应用可以删除", () => {
+    const [store, sample] = buildOsApps(samples);
+    expect(osMenuActionsFor(store)).toEqual([
+      { id: "open", label: "打开应用商店" },
+      { id: "import", label: "导入 .mrp" },
+      { id: "refresh", label: "刷新列表" },
+      { id: "home", label: "返回主页" },
+      { id: "exit-os", label: "退出功能机系统模式" },
     ]);
     const sampleActions = osMenuActionsFor(sample);
     expect(sampleActions.map((action) => action.id)).toEqual([
@@ -90,6 +92,7 @@ describe("OS 软键菜单", () => {
       "import",
       "delete",
       "refresh",
+      "home",
       "exit-os",
     ]);
     expect(sampleActions.find((action) => action.id === "delete")?.danger).toBe(
@@ -101,6 +104,7 @@ describe("OS 软键菜单", () => {
     expect(osMenuActionsFor(undefined).map((action) => action.id)).toEqual([
       "import",
       "refresh",
+      "home",
       "exit-os",
     ]);
   });
@@ -132,5 +136,10 @@ describe("OS 图标与时钟", () => {
   it("时钟格式为补零的 HH:MM", () => {
     expect(formatOsClock(new Date(2026, 11, 21, 9, 5))).toBe("09:05");
     expect(formatOsClock(new Date(2026, 11, 21, 23, 59))).toBe("23:59");
+  });
+
+  it("主页日期格式为 M月D日 周X", () => {
+    expect(formatOsDate(new Date(2026, 11, 21, 9, 5))).toBe("12月21日 周一");
+    expect(formatOsDate(new Date(2026, 0, 4, 0, 0))).toBe("1月4日 周日");
   });
 });

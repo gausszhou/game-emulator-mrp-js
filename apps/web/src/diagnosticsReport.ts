@@ -52,6 +52,9 @@ export function formatDiagnosticsReport(diagnostics: SessionDiagnostics): string
       `真实扩展调用: ${diagnostics.lua.extensionGuestCalls}`,
       `扩展定时器: ${diagnostics.lua.extensionTimerRunning ? "运行" : "停止"}`,
       `Lua 固件定时器: ${diagnostics.lua.firmwareTimerRunning ? "运行" : "停止"}`,
+      ...(diagnostics.lua.registeredPointerBytes !== undefined
+        ? [`已登记指针字节: ${diagnostics.lua.registeredPointerBytes}`]
+        : []),
       "",
     );
     const output = diagnostics.lua.printedOutput;

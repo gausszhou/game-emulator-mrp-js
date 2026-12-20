@@ -21,7 +21,8 @@ defineProps<{
     | "screen"
     | "screen-off"
     | "os"
-    | "home";
+    | "home"
+    | "fullscreen";
 }>();
 </script>
 
@@ -91,6 +92,9 @@ defineProps<{
       <path d="M4 11.5 12 5l8 6.5" />
       <path d="M6.5 10v9h11v-9" />
       <path d="M10.5 19v-5h3v5" />
+    </template>
+    <template v-else-if="name === 'fullscreen'">
+      <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
     </template>
     <template v-else>
       <rect x="4" y="5" width="16" height="11" rx="1.5" />

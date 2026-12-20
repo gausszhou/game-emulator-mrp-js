@@ -41,6 +41,7 @@ import {
   appHue,
   buildOsApps,
   formatOsClock,
+  formatOsDate,
   moveOsMenuSelection,
   moveOsSelection,
   osMenuActionsFor,
@@ -54,6 +55,13 @@ import {
   writeUiMode,
   type UiModeStorage,
 } from "./os/mode.ts";
+import {
+  OS_STORE_APPS,
+  storeActionText,
+  storeInstallPhase,
+  storeStatusText,
+  type StoreAppEntry,
+} from "./os/store.ts";
 import {
   WorkerEmulatorClient,
   type ClientCallbacks,
@@ -95,12 +103,58 @@ const zoom = ref(1);
 const smoothing = ref(false);
 const frameCap = ref<FrameRateCap>(60);
 const keymap = ref<KeymapProfileId>("default");
-const showKeypad = ref(true);
+const params = new URLSearchParams(window.location.search);
+const DEVICE_POSITIONS = [
+  { id: "top", label: "居上" },
+  { id: "center", label: "居中" },
+  { id: "bottom", label: "居下" },
+] as const;
+type DevicePosition = (typeof DEVICE_POSITIONS)[number]["id"];
+const FRAME_CAP_OPTIONS = [
+  { id: 15, label: "15 FPS" },
+  { id: 30, label: "30 FPS" },
+  { id: 60, label: "60 FPS" },
+  { id: 0, label: "不限" },
+] as const;
+
+function readStoredBool(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? fallback : raw === "1";
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStoredBool(key: string, value: boolean): void {
+  try {
+    localStorage.setItem(key, value ? "1" : "0");
+  } catch {
+    // 隐私模式等场景下 localStorage 可能不可写；本次会话内仍生效。
+  }
+}
+
+function readDevicePosition(): DevicePosition {
+  try {
+    const raw = localStorage.getItem("mrp:device-position");
+    return raw === "center" || raw === "bottom" ? raw : "top";
+  } catch {
+    return "top";
+  }
+}
+
+const showKeypad = ref(readStoredBool("mrp:show-keypad", true));
+const showFps = ref(params.has("fps") || readStoredBool("mrp:show-fps", false));
+const showHits = ref(params.has("hits") || readStoredBool("mrp:show-hits", false));
+const devicePosition = ref<DevicePosition>(readDevicePosition());
 const showSettings = ref(false);
 const screenOn = ref(true);
 const pressedCodes = ref<ReadonlySet<number>>(new Set<number>());
 const hostVolume = ref(1);
-const showVConsole = ref(new URLSearchParams(window.location.search).has("vconsole"));
+const showVConsole = ref(params.has("vconsole"));
+const fullscreenAvailable =
+  typeof document !== "undefined" && document.fullscreenEnabled === true;
+const isFullscreen = ref(false);
 
 function osModeStorage(): UiModeStorage | undefined {
   try {
@@ -112,11 +166,16 @@ function osModeStorage(): UiModeStorage | undefined {
 
 // 默认使用功能机系统模式；只有显式保存过 direct 才进入直接模式。
 const osEnabled = ref(readUiMode(osModeStorage()) === "os");
-const osView = ref<"home" | "app">("home");
+const osView = ref<"home" | "apps" | "store" | "app">("home");
+const osStoreReturnView = ref<"home" | "apps">("home");
 const osMenuOpen = ref(false);
 const osSelected = ref(0);
 const osMenuIndex = ref(0);
+const storeSelected = ref(0);
+const storeInstalling = ref<ReadonlySet<string>>(new Set<string>());
+const storeErrors = ref<Readonly<Record<string, string>>>({});
 const osClock = ref(formatOsClock(new Date()));
+const osDate = ref(formatOsDate(new Date()));
 try {
   if (localStorage.getItem("mrp:show-vconsole") === "1") showVConsole.value = true;
 } catch {
@@ -140,6 +199,27 @@ watch(
   osEnabled,
   (enabled) => {
     writeUiMode(osModeStorage(), enabled ? "os" : "direct");
+  },
+  { immediate: true },
+);
+
+watch(showKeypad, (value) => writeStoredBool("mrp:show-keypad", value), {
+  immediate: true,
+});
+watch(showFps, (value) => writeStoredBool("mrp:show-fps", value), {
+  immediate: true,
+});
+watch(showHits, (value) => writeStoredBool("mrp:show-hits", value), {
+  immediate: true,
+});
+watch(
+  devicePosition,
+  (value) => {
+    try {
+      localStorage.setItem("mrp:device-position", value);
+    } catch {
+      // 存储不可用时仅本次会话生效。
+    }
   },
   { immediate: true },
 );
@@ -253,19 +333,8 @@ const backendLabel = computed(() => {
       return "内存（刷新即丢）";
   }
 });
-const keymapSummary = computed(() => {
-  const profile = KEYMAP_PROFILES[keymap.value];
-  return Object.entries(profile.mapping)
-    .map(([code, keyCode]) => `${code}→${keyCode}`)
-    .join("  ");
-});
 const screenAspectRatio = computed(
   () => `${screenWidth.value} / ${screenHeight.value}`,
-);
-const hostVolumeLabel = computed(() =>
-  hostVolume.value === 0
-    ? "静音"
-    : `${Math.round(hostVolume.value * 100)}%`,
 );
 
 const audioStatsText = computed(() => {
@@ -277,12 +346,45 @@ const audioStatsText = computed(() => {
   return `音频：${state} · 播放 ${stats.playedFrames} 帧 · 欠载 ${stats.underrunFrames} 帧 · 上溢 ${stats.overrunChunks} 块`;
 });
 
-const osHomeActive = computed(() => osEnabled.value && osView.value === "home");
+const osShellActive = computed(() => osEnabled.value && osView.value !== "app");
 const osApps = computed<OsApp[]>(() => buildOsApps(library.value));
+const osInstalledCount = computed(() => Math.max(0, osApps.value.length - 1));
 const osCurrentApp = computed<OsApp | undefined>(
   () => osApps.value[osSelected.value],
 );
 const osMenuActions = computed(() => osMenuActionsFor(osCurrentApp.value));
+const storeCurrentEntry = computed<StoreAppEntry | undefined>(
+  () => OS_STORE_APPS[storeSelected.value],
+);
+
+function storePhaseOf(entry: StoreAppEntry) {
+  return storeInstallPhase(
+    entry,
+    library.value,
+    storeInstalling.value,
+    storeErrors.value,
+  );
+}
+
+function storeStatusOf(entry: StoreAppEntry): string {
+  return storeStatusText(storePhaseOf(entry), storeErrors.value[entry.id]);
+}
+
+function storeActionOf(entry: StoreAppEntry | undefined): string {
+  return entry === undefined ? "安装" : storeActionText(storePhaseOf(entry));
+}
+
+const osSoftbarLeft = computed(() => {
+  if (osView.value === "home") return "菜单";
+  if (osView.value === "store") return storeActionOf(storeCurrentEntry.value);
+  return osMenuOpen.value ? "选择" : "打开";
+});
+
+const osSoftbarRight = computed(() => {
+  if (osView.value === "home") return "商店";
+  if (osView.value === "store") return "返回";
+  return osMenuOpen.value ? "返回" : "选项";
+});
 
 watch(osApps, (apps) => {
   if (apps.length === 0) {
@@ -457,16 +559,41 @@ function bindKeyboardInput(): void {
  */
 function interceptOsKey(kind: "keydown" | "keyup", code: number): boolean {
   if (kind === "keydown") {
-    if (!osHomeActive.value) return false;
+    if (!osShellActive.value) return false;
     osCapturedKeydowns.add(code);
     handleOsShellKey(code);
     return true;
   }
   if (osCapturedKeydowns.delete(code)) return true;
-  return osHomeActive.value;
+  return osShellActive.value;
 }
 
 function handleOsShellKey(code: number): void {
+  if (osView.value === "home") {
+    handleOsHomeKey(code);
+    return;
+  }
+  if (osView.value === "apps") {
+    handleOsAppsKey(code);
+    return;
+  }
+  if (osView.value === "store") {
+    handleOsStoreKey(code);
+    return;
+  }
+}
+
+function handleOsHomeKey(code: number): void {
+  if (code === MRP_KEY.ENTER || code === MRP_KEY.SOFT_LEFT) {
+    openOsApps();
+    return;
+  }
+  if (code === MRP_KEY.SOFT_RIGHT) {
+    openOsStore("home");
+  }
+}
+
+function handleOsAppsKey(code: number): void {
   if (osMenuOpen.value) {
     handleOsMenuKey(code);
     return;
@@ -474,6 +601,11 @@ function handleOsShellKey(code: number): void {
   if (code === MRP_KEY.SOFT_RIGHT) {
     osMenuOpen.value = true;
     osMenuIndex.value = 0;
+    return;
+  }
+  if (code === MRP_KEY.ESCAPE) {
+    osMenuOpen.value = false;
+    osView.value = "home";
     return;
   }
   if (
@@ -507,6 +639,29 @@ function handleOsShellKey(code: number): void {
   }
 }
 
+function handleOsStoreKey(code: number): void {
+  if (code === MRP_KEY.UP || code === MRP_KEY.DOWN) {
+    storeSelected.value = moveOsMenuSelection(
+      storeSelected.value,
+      OS_STORE_APPS.length,
+      code === MRP_KEY.UP ? "up" : "down",
+    );
+    return;
+  }
+  if (code === MRP_KEY.SOFT_RIGHT || code === MRP_KEY.ESCAPE) {
+    leaveOsStore();
+    return;
+  }
+  if (code === MRP_KEY.ENTER || code === MRP_KEY.SOFT_LEFT) {
+    void activateStoreEntry(OS_STORE_APPS[storeSelected.value]);
+    return;
+  }
+  if (code >= MRP_KEY.DIGIT_1 && code <= MRP_KEY.DIGIT_9) {
+    const index = code - MRP_KEY.DIGIT_1;
+    if (index < OS_STORE_APPS.length) storeSelected.value = index;
+  }
+}
+
 function handleOsMenuKey(code: number): void {
   if (code === MRP_KEY.UP || code === MRP_KEY.DOWN) {
     osMenuIndex.value = moveOsMenuSelection(
@@ -529,6 +684,115 @@ function onOsAppClick(index: number): void {
   osSelected.value = index;
   osMenuOpen.value = false;
   void launchOsApp(osApps.value[index]);
+}
+
+function onOsStoreItemClick(index: number): void {
+  storeSelected.value = index;
+  void activateStoreEntry(OS_STORE_APPS[index]);
+}
+
+function openOsApps(): void {
+  if (!osEnabled.value) return;
+  osMenuOpen.value = false;
+  osCapturedKeydowns.clear();
+  osView.value = "apps";
+}
+
+function openOsStore(from: "home" | "apps"): void {
+  if (!osEnabled.value) return;
+  osMenuOpen.value = false;
+  osCapturedKeydowns.clear();
+  osStoreReturnView.value = from;
+  storeSelected.value = 0;
+  osView.value = "store";
+}
+
+function leaveOsStore(): void {
+  osView.value = osStoreReturnView.value;
+  osMenuOpen.value = false;
+}
+
+function findStoreSample(entry: StoreAppEntry): SampleSummary | undefined {
+  const target = entry.fileName.toLowerCase();
+  return library.value.find((sample) => sample.name.toLowerCase() === target);
+}
+
+function setStoreInstalling(id: string, installing: boolean): void {
+  const next = new Set(storeInstalling.value);
+  if (installing) next.add(id);
+  else next.delete(id);
+  storeInstalling.value = next;
+}
+
+function setStoreError(id: string, message: string | undefined): void {
+  const next = { ...storeErrors.value };
+  if (message === undefined) delete next[id];
+  else next[id] = message;
+  storeErrors.value = next;
+}
+
+async function installStoreApp(entry: StoreAppEntry): Promise<void> {
+  if (store === null) {
+    errorMessage.value = "样本库尚未初始化，无法安装应用";
+    return;
+  }
+  if (storeInstalling.value.has(entry.id)) return;
+  if (findStoreSample(entry) !== undefined) {
+    notice.value = `已安装：${entry.name}`;
+    return;
+  }
+  setStoreInstalling(entry.id, true);
+  setStoreError(entry.id, undefined);
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch(entry.url, { signal: controller.signal });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length === 0) throw new Error("下载内容为空");
+    await store.save(entry.fileName, bytes);
+    await refreshLibrary();
+    notice.value = `已安装：${entry.name}`;
+  } catch (error) {
+    console.error(`安装 ${entry.name} 失败：`, error);
+    const message =
+      error instanceof Error && error.name === "AbortError"
+        ? "下载超时"
+        : describeError(error);
+    setStoreError(entry.id, message);
+    notice.value = `安装失败：${entry.name}`;
+  } finally {
+    window.clearTimeout(timeout);
+    setStoreInstalling(entry.id, false);
+  }
+}
+
+async function activateStoreEntry(entry: StoreAppEntry | undefined): Promise<void> {
+  if (entry === undefined) return;
+  const sample = findStoreSample(entry);
+  if (sample === undefined) {
+    await installStoreApp(entry);
+    return;
+  }
+  if (store === null || busy.value) return;
+  try {
+    const bytes = await store.load(sample.id);
+    if (bytes === undefined) {
+      errorMessage.value = `应用文件不存在：${sample.name}`;
+      return;
+    }
+    await loadBytes(bytes, sample.name);
+  } catch (error) {
+    console.error(`打开商店应用 ${entry.name} 失败：`, error);
+    errorMessage.value = `打开失败：${describeError(error)}`;
+    return;
+  }
+  if (status.value === "ready") {
+    enterOsAppView();
+    handleStart();
+  }
 }
 
 async function activateOsMenuAction(action: OsMenuActionId | undefined): Promise<void> {
@@ -555,6 +819,10 @@ async function activateOsMenuAction(action: OsMenuActionId | undefined): Promise
       await refreshLibrary();
       notice.value = "应用列表已刷新";
       return;
+    case "home":
+      osMenuOpen.value = false;
+      showOsHome();
+      return;
     case "exit-os":
       osMenuOpen.value = false;
       setOsMode(false);
@@ -565,29 +833,23 @@ async function activateOsMenuAction(action: OsMenuActionId | undefined): Promise
 }
 
 async function launchOsApp(app: OsApp | undefined): Promise<void> {
-  if (app === undefined || busy.value) return;
+  if (app === undefined) return;
+  if (app.source.kind === "store") {
+    openOsStore("apps");
+    return;
+  }
+  if (busy.value) return;
   osMenuOpen.value = false;
   inputQueue.clear();
   try {
-    let bytes: Uint8Array;
-    if (app.source.kind === "bundled") {
-      busy.value = true;
-      try {
-        bytes = await fetchBundledDemoBytes();
-      } finally {
-        busy.value = false;
-      }
-    } else {
-      if (store === null) {
-        errorMessage.value = "样本库尚未初始化，无法启动应用";
-        return;
-      }
-      const loaded = await store.load(app.source.sampleId);
-      if (loaded === undefined) {
-        errorMessage.value = `应用文件不存在：${app.fileName}`;
-        return;
-      }
-      bytes = loaded;
+    if (store === null) {
+      errorMessage.value = "样本库尚未初始化，无法启动应用";
+      return;
+    }
+    const bytes = await store.load(app.source.sampleId);
+    if (bytes === undefined) {
+      errorMessage.value = `应用文件不存在：${app.fileName}`;
+      return;
     }
     await loadBytes(bytes, app.fileName);
   } catch (error) {
@@ -629,8 +891,6 @@ function setOsMode(enabled: boolean): void {
     void refreshLibrary();
   } else {
     notice.value = "已切换到直接模式";
-    // 从桌面切到直接模式时，如果没有正在运行的应用，按直接模式惯例自动加载内置示例。
-    if (osView.value === "home") void loadBundledDemo(true);
   }
 }
 
@@ -692,36 +952,9 @@ async function loadBytes(
   }
 }
 
-async function fetchBundledDemoBytes(): Promise<Uint8Array> {
-  const response = await fetch(`${import.meta.env.BASE_URL}samples/hello.mrp`);
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status} ${response.statusText}`);
-  }
-  return new Uint8Array(await response.arrayBuffer());
-}
-
-async function loadBundledDemo(autoStart = false): Promise<void> {
-  if (busy.value) return;
-  busy.value = true;
-  errorMessage.value = null;
-  try {
-    const bytes = await fetchBundledDemoBytes();
-    busy.value = false;
-    await loadBytes(bytes, "hello.mrp");
-    if (autoStart && status.value === "ready") {
-      enterOsAppView();
-      handleStart();
-    }
-  } catch (error) {
-    busy.value = false;
-    console.error("加载内置示例失败：", error);
-    errorMessage.value = `无法加载内置示例：${describeError(error)}`;
-  }
-}
-
 function handleStart(): void {
   if (client === null || !canStart.value) return;
-  if (osHomeActive.value) return;
+  if (osShellActive.value) return;
   errorMessage.value = null;
   fault.value = undefined;
   notice.value = null;
@@ -742,7 +975,7 @@ function handleStop(): void {
 }
 
 async function handleReset(): Promise<void> {
-  if (osHomeActive.value) return;
+  if (osShellActive.value) return;
   if (currentBytes === null) return;
   const bytes = currentBytes;
   const name = loadedName.value ?? "sample.mrp";
@@ -801,7 +1034,7 @@ async function deleteLibrarySample(sample: SampleSummary): Promise<void> {
 async function importFiles(files: readonly File[]): Promise<void> {
   if (store === null || files.length === 0) return;
   // OS 桌面模式下导入即“安装应用”：只写入样本库并刷新桌面，不自动加载到画布。
-  const stayOnOsHome = osHomeActive.value;
+  const stayOnOsHome = osShellActive.value;
   let firstImported = false;
   let importedCount = 0;
   for (const file of files) {
@@ -929,6 +1162,23 @@ function releaseActiveKeys(): void {
 function toggleScreen(): void {
   screenOn.value = !screenOn.value;
   notice.value = screenOn.value ? "屏幕已点亮" : "屏幕已熄灭";
+}
+
+function onFullscreenChange(): void {
+  isFullscreen.value = document.fullscreenElement !== null;
+}
+
+async function toggleFullscreen(): Promise<void> {
+  try {
+    if (document.fullscreenElement !== null) {
+      await document.exitFullscreen();
+    } else {
+      await document.documentElement.requestFullscreen();
+    }
+  } catch (error) {
+    console.error("切换全屏失败：", error);
+    notice.value = `全屏切换失败：${describeError(error)}`;
+  }
 }
 
 function toggleSettings(): void {
@@ -1079,8 +1329,11 @@ onMounted(async () => {
   applyAudioVolume();
   audioStatsTimer = window.setInterval(refreshAudioStats, 500);
   osClock.value = formatOsClock(new Date());
+  osDate.value = formatOsDate(new Date());
   osClockTimer = window.setInterval(() => {
-    osClock.value = formatOsClock(new Date());
+    const now = new Date();
+    osClock.value = formatOsClock(now);
+    osDate.value = formatOsDate(now);
   }, 1000);
   let createdClient: EmulatorClient;
   try {
@@ -1107,10 +1360,10 @@ onMounted(async () => {
   window.addEventListener("blur", onWindowBlur);
   window.addEventListener("pointerup", onGlobalPointerEnd);
   window.addEventListener("pointercancel", onGlobalPointerEnd);
+  window.addEventListener("fullscreenchange", onFullscreenChange);
+  isFullscreen.value = document.fullscreenElement !== null;
   updateLayoutAndRedraw();
   rafHandle = requestAnimationFrame(loop);
-  // 功能机系统模式默认进入桌面，由桌面启动应用；直接模式自动加载内置示例。
-  if (!osHomeActive.value) await loadBundledDemo(true);
 });
 
 onBeforeUnmount(() => {
@@ -1124,6 +1377,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("pointercancel", onGlobalPointerEnd);
   window.removeEventListener("online", onOnline);
   window.removeEventListener("offline", onOffline);
+  window.removeEventListener("fullscreenchange", onFullscreenChange);
   if (audioStatsTimer !== undefined) {
     window.clearInterval(audioStatsTimer);
     audioStatsTimer = undefined;
@@ -1146,12 +1400,18 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="app"
-    :class="{ dragging: dragActive }"
+    :class="[
+      { dragging: dragActive, 'show-hits': showHits },
+      `app--device-${devicePosition}`,
+    ]"
     @dragover.prevent="onDragOver"
     @dragleave.prevent="onDragLeave"
     @drop.prevent="onDrop"
   >
     <h1 class="visually-hidden">{{ APP_TITLE }}</h1>
+    <p v-if="showFps" class="debug-fps" data-testid="fps-overlay" aria-label="模拟器帧率">
+      FPS {{ fps.toFixed(0) }}
+    </p>
     <div class="visually-hidden">
       <span class="badge" :class="`state-${status}`" data-testid="state">
         {{ stateLabel }}
@@ -1162,6 +1422,7 @@ onBeforeUnmount(() => {
       <span data-testid="backend">样本库：{{ backendLabel }}</span>
       <span v-if="loadedName" data-testid="loaded-name">{{ loadedName }}</span>
       <span data-testid="ui-mode">{{ uiModeLabel(osEnabled ? "os" : "direct") }}</span>
+      <span data-testid="os-view">{{ osEnabled ? osView : "direct" }}</span>
       <span data-testid="audio-status">{{ audioStatsText }}</span>
       <span v-if="!online" data-testid="offline">离线</span>
     </div>
@@ -1170,40 +1431,6 @@ onBeforeUnmount(() => {
       <section class="stage-column">
         <div class="device-stage">
           <header class="toolbar" role="toolbar" aria-label="运行控制">
-            <button
-              type="button"
-              class="tool-btn"
-              :class="{ 'tool-btn--active': osEnabled }"
-              :aria-pressed="osEnabled"
-              data-testid="toggle-os-mode"
-              :aria-label="osEnabled ? '切换到直接模式' : '切换到功能机系统模式'"
-              :title="osEnabled ? '切换到直接模式' : '切换到功能机系统模式'"
-              @click="toggleOsMode"
-            >
-              <ToolIcon name="os" />
-            </button>
-            <button
-              v-if="osEnabled && osView === 'app'"
-              type="button"
-              class="tool-btn"
-              data-testid="os-home"
-              aria-label="返回 OS 桌面"
-              title="返回 OS 桌面"
-              @click="showOsHome"
-            >
-              <ToolIcon name="home" />
-            </button>
-            <button
-              type="button"
-              class="tool-btn"
-              data-testid="load-demo"
-              :disabled="busy"
-              aria-label="加载内置示例并运行"
-              title="加载内置示例并运行"
-              @click="loadBundledDemo(true)"
-            >
-              <ToolIcon name="sample" />
-            </button>
             <button
               type="button"
               class="tool-btn"
@@ -1223,6 +1450,42 @@ onBeforeUnmount(() => {
               multiple
               @change="onFileChange"
             />
+            <button
+              type="button"
+              class="tool-btn"
+              :class="{ 'tool-btn--active': showSettings }"
+              :aria-expanded="showSettings"
+              :aria-pressed="showSettings"
+              data-testid="toggle-settings"
+              aria-label="设置"
+              title="设置"
+              @click="toggleSettings"
+            >
+              <ToolIcon name="settings" />
+            </button>
+            <button
+              type="button"
+              class="tool-btn"
+              :class="{ 'tool-btn--active': osEnabled }"
+              :aria-pressed="osEnabled"
+              data-testid="toggle-os-mode"
+              :aria-label="osEnabled ? '切换到直接模式' : '切换到功能机系统模式'"
+              :title="osEnabled ? '切换到直接模式' : '切换到功能机系统模式'"
+              @click="toggleOsMode"
+            >
+              <ToolIcon name="os" />
+            </button>
+            <button
+              v-if="osEnabled && osView === 'app'"
+              type="button"
+              class="tool-btn"
+              data-testid="os-home"
+              aria-label="返回手机主页"
+              title="返回手机主页"
+              @click="showOsHome"
+            >
+              <ToolIcon name="home" />
+            </button>
             <template v-if="SHOW_RUN_CONTROLS">
               <span class="toolbar__divider" aria-hidden="true"></span>
               <button
@@ -1306,17 +1569,17 @@ onBeforeUnmount(() => {
               <ToolIcon :name="screenOn ? 'screen-off' : 'screen'" />
             </button>
             <button
+              v-if="fullscreenAvailable"
               type="button"
               class="tool-btn"
-              :class="{ 'tool-btn--active': showSettings }"
-              :aria-expanded="showSettings"
-              :aria-pressed="showSettings"
-              data-testid="toggle-settings"
-              aria-label="设置"
-              title="设置"
-              @click="toggleSettings"
+              :class="{ 'tool-btn--active': isFullscreen }"
+              :aria-pressed="isFullscreen"
+              data-testid="toggle-fullscreen"
+              :aria-label="isFullscreen ? '退出全屏' : '全屏'"
+              :title="isFullscreen ? '退出全屏' : '全屏'"
+              @click="toggleFullscreen"
             >
-              <ToolIcon name="settings" />
+              <ToolIcon name="fullscreen" />
             </button>
           </header>
 
@@ -1341,7 +1604,7 @@ onBeforeUnmount(() => {
                     aria-label="MRP 屏幕"
                   ></canvas>
                   <div
-                    v-if="osHomeActive"
+                    v-if="osShellActive"
                     class="os-shell"
                     data-testid="os-shell"
                     aria-label="MRP OS 桌面"
@@ -1357,39 +1620,85 @@ onBeforeUnmount(() => {
                       <span class="os-shell__clock">{{ osClock }}</span>
                       <span class="os-shell__battery" aria-hidden="true"><i></i></span>
                     </header>
-                    <div class="os-shell__heading">
-                      <strong>应用</strong>
-                      <span>{{ osApps.length }} 个 · 已安装</span>
-                    </div>
-                    <div class="os-shell__grid" role="listbox" aria-label="已安装应用">
-                      <button
-                        v-for="(app, index) in osApps"
-                        :key="app.key"
-                        type="button"
-                        class="os-app"
-                        :class="{ 'os-app--selected': index === osSelected }"
-                        role="option"
-                        :aria-selected="index === osSelected"
-                        :aria-label="app.name"
-                        :data-testid="`os-app-${index}`"
-                        @click="onOsAppClick(index)"
-                      >
-                        <span
-                          class="os-app__icon"
-                          :style="{ '--app-hue': appHue(app.key) }"
-                          aria-hidden="true"
-                        >{{ appGlyph(app.name) }}</span>
-                        <span class="os-app__name">{{ app.name }}</span>
-                      </button>
-                    </div>
-                    <p v-if="library.length === 0" class="os-shell__hint">
-                      导入 .mrp 文件即可添加到桌面
-                    </p>
+                    <template v-if="osView === 'home'">
+                      <div class="os-home" data-testid="os-home-screen">
+                        <div class="os-home__time">{{ osClock }}</div>
+                        <div class="os-home__date">{{ osDate }}</div>
+                        <p class="os-home__hint">按左软键 / OK 进入应用列表</p>
+                      </div>
+                    </template>
+                    <template v-else-if="osView === 'apps'">
+                      <div class="os-shell__heading">
+                        <strong>应用</strong>
+                        <span>{{ osInstalledCount }} 个 · 已安装</span>
+                      </div>
+                      <div class="os-shell__grid" role="listbox" aria-label="已安装应用">
+                        <button
+                          v-for="(app, index) in osApps"
+                          :key="app.key"
+                          type="button"
+                          class="os-app"
+                          :class="{ 'os-app--selected': index === osSelected }"
+                          role="option"
+                          :aria-selected="index === osSelected"
+                          :aria-label="app.name"
+                          :data-testid="`os-app-${index}`"
+                          @click="onOsAppClick(index)"
+                        >
+                          <span
+                            class="os-app__icon"
+                            :style="{ '--app-hue': appHue(app.key) }"
+                            aria-hidden="true"
+                          >{{ appGlyph(app.name) }}</span>
+                          <span class="os-app__name">{{ app.name }}</span>
+                        </button>
+                      </div>
+                      <p v-if="library.length === 0" class="os-shell__hint">
+                        导入 .mrp 文件或从应用商店安装应用到桌面
+                      </p>
+                    </template>
+                    <template v-else>
+                      <div class="os-shell__heading">
+                        <strong>应用商店</strong>
+                        <span>{{ OS_STORE_APPS.length }} 个 · 在线安装</span>
+                      </div>
+                      <div class="os-store" role="listbox" aria-label="应用商店">
+                        <button
+                          v-for="(entry, index) in OS_STORE_APPS"
+                          :key="entry.id"
+                          type="button"
+                          class="os-store-item"
+                          :class="{ 'os-store-item--selected': index === storeSelected }"
+                          role="option"
+                          :aria-selected="index === storeSelected"
+                          :aria-label="`${entry.name}：${storeStatusOf(entry)}`"
+                          :data-testid="`os-store-item-${index}`"
+                          @click="onOsStoreItemClick(index)"
+                        >
+                          <span
+                            class="os-store-item__icon"
+                            :style="{ '--app-hue': appHue(entry.id) }"
+                            aria-hidden="true"
+                          >{{ appGlyph(entry.name) }}</span>
+                          <span class="os-store-item__body">
+                            <span class="os-store-item__name">{{ entry.name }}</span>
+                            <span class="os-store-item__status">{{ storeStatusOf(entry) }}</span>
+                          </span>
+                          <span class="os-store-item__action">{{ storeActionOf(entry) }}</span>
+                        </button>
+                      </div>
+                      <p class="os-shell__hint">从在线地址下载 .mrp 并安装到样本库</p>
+                    </template>
                     <footer class="os-shell__softbar">
-                      <span>{{ osMenuOpen ? "选择" : "打开" }}</span>
-                      <span>{{ osMenuOpen ? "返回" : "选项" }}</span>
+                      <span>{{ osSoftbarLeft }}</span>
+                      <span>{{ osSoftbarRight }}</span>
                     </footer>
-                    <div v-if="osMenuOpen" class="os-menu" data-testid="os-menu" role="menu">
+                    <div
+                      v-if="osView === 'apps' && osMenuOpen"
+                      class="os-menu"
+                      data-testid="os-menu"
+                      role="menu"
+                    >
                       <div class="os-menu__title">{{ osCurrentApp?.name ?? "应用" }}</div>
                       <button
                         v-for="(action, index) in osMenuActions"
@@ -1409,17 +1718,10 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                   <div v-if="busy" class="stage-overlay">正在加载…</div>
-                  <div v-else-if="!hasLoaded && !osHomeActive" class="stage-hint">
+                  <div v-else-if="!hasLoaded && !osShellActive" class="stage-hint">
                     <strong>拖入 .mrp 开始运行</strong>
                     <span class="stage-hint__text">或使用上方工具栏加载文件</span>
                     <div class="stage-hint__actions">
-                      <button
-                        type="button"
-                        class="stage-hint__button"
-                        @click="loadBundledDemo(true)"
-                      >
-                        加载示例
-                      </button>
                       <button
                         type="button"
                         class="stage-hint__button stage-hint__button--ghost"
@@ -1667,7 +1969,7 @@ onBeforeUnmount(() => {
       <header class="settings-dialog__head">
         <div>
           <h2>设置</h2>
-          <p>机身缩放、帧率、输入与调试</p>
+          <p>运行模式、画面、按键与调试。</p>
         </div>
         <button
           type="button"
@@ -1684,74 +1986,75 @@ onBeforeUnmount(() => {
       </header>
       <div class="settings-dialog__body">
         <section class="settings-section">
-          <h3>显示与输入</h3>
-          <div class="settings-grid">
-            <label>
-              机身缩放
-              <select v-model.number="zoom" data-testid="zoom">
-                <option v-for="level in ZOOM_LEVELS" :key="level" :value="level">
-                  {{ level }}×{{ level === 1 ? "（默认）" : "" }}
-                </option>
-              </select>
-            </label>
-            <label>
-              帧率上限
-              <select v-model.number="frameCap" data-testid="frame-cap">
-                <option :value="15">15 FPS</option>
-                <option :value="30">30 FPS</option>
-                <option :value="60">60 FPS</option>
-                <option :value="0">不限（跟随 rAF）</option>
-              </select>
-            </label>
-            <label>
-              键盘映射
-              <select v-model="keymap" data-testid="keymap" @change="onKeymapChange">
-                <option v-for="profile in keymapOptions" :key="profile.id" :value="profile.id">
-                  {{ profile.label }}
-                </option>
-              </select>
-            </label>
-            <label class="check">
-              <input
-                v-model="smoothing"
-                type="checkbox"
-                data-testid="smoothing"
-                @change="updateLayoutAndRedraw"
-              />
-              平滑缩放（关闭则像素锐利）
-            </label>
-            <label class="check">
-              <input v-model="showKeypad" type="checkbox" data-testid="show-keypad" />
-              显示实体按键
-            </label>
-            <label class="check">
-              <input
-                v-model="audioEnabled"
-                type="checkbox"
-                data-testid="audio-enabled"
-                @change="onAudioEnabledChange"
-              />
-              启用宿主音频输出
-            </label>
+          <h3>运行模式</h3>
+          <div class="settings-row">
+            <span>模拟器模式</span>
+            <div class="settings-group" role="group" aria-label="运行模式" data-testid="os-mode">
+              <button
+                type="button"
+                class="settings-group-button"
+                :class="{ 'settings-group-button--active': osEnabled }"
+                :aria-pressed="osEnabled"
+                data-testid="mode-os"
+                @click="setOsMode(true)"
+              >
+                功能机系统模式
+              </button>
+              <button
+                type="button"
+                class="settings-group-button"
+                :class="{ 'settings-group-button--active': !osEnabled }"
+                :aria-pressed="!osEnabled"
+                data-testid="mode-direct"
+                @click="setOsMode(false)"
+              >
+                直接模式
+              </button>
+            </div>
           </div>
+          <p class="hint">
+            功能机系统模式进入手机主页与应用列表；直接模式运行单个 .mrp，可拖入文件或从工具栏选择文件。
+          </p>
         </section>
 
         <section class="settings-section">
-          <h3>运行模式</h3>
+          <h3>游戏设置</h3>
+          <div class="settings-row">
+            <span>帧率上限</span>
+            <div class="settings-group" role="group" aria-label="帧率上限" data-testid="frame-cap">
+              <button
+                v-for="option in FRAME_CAP_OPTIONS"
+                :key="option.id"
+                type="button"
+                class="settings-group-button"
+                :class="{ 'settings-group-button--active': frameCap === option.id }"
+                :aria-pressed="frameCap === option.id"
+                :data-testid="`frame-cap-${option.id}`"
+                @click="frameCap = option.id"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+          </div>
+          <p class="hint">限制宿主每秒步进的帧数；选择“不限”跟随浏览器刷新率。</p>
+        </section>
+
+        <section class="settings-section">
+          <h3>音效设置</h3>
           <div class="settings-switch-row">
             <div>
-              <strong>功能机系统模式</strong>
-              <p>默认开启：进入仿功能机桌面，从应用列表启动游戏。关闭后进入直接模式，自动加载内置示例。</p>
+              <strong>启用宿主音频输出</strong>
+              <p>关闭后不再播放 Guest 音频，并清空当前播放队列。</p>
             </div>
             <button
               type="button"
               class="switch"
-              :class="{ 'switch--on': osEnabled }"
+              :class="{ 'switch--on': audioEnabled }"
               role="switch"
-              :aria-checked="osEnabled"
-              aria-label="功能机系统模式"
-              data-testid="os-mode"
-              @click="toggleOsMode"
+              :aria-checked="audioEnabled"
+              aria-label="启用宿主音频输出"
+              data-testid="audio-enabled"
+              @click="audioEnabled = !audioEnabled; onAudioEnabledChange()"
             >
               <span class="switch__thumb" aria-hidden="true"></span>
             </button>
@@ -1759,7 +2062,146 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="settings-section">
-          <h3>调试</h3>
+          <h3>画面设置</h3>
+          <div class="settings-row">
+            <span>缩放</span>
+            <div class="settings-group" role="group" aria-label="缩放" data-testid="zoom">
+              <button
+                v-for="level in ZOOM_LEVELS"
+                :key="level"
+                type="button"
+                class="settings-group-button"
+                :class="{ 'settings-group-button--active': zoom === level }"
+                :aria-pressed="zoom === level"
+                :data-testid="`zoom-${level}`"
+                @click="zoom = level"
+              >
+                {{ level }}×
+              </button>
+            </div>
+          </div>
+          <div class="settings-row">
+            <span>画面平滑</span>
+            <div class="settings-group" role="group" aria-label="画面平滑" data-testid="smoothing">
+              <button
+                type="button"
+                class="settings-group-button"
+                :class="{ 'settings-group-button--active': !smoothing }"
+                :aria-pressed="!smoothing"
+                data-testid="smoothing-off"
+                @click="smoothing = false; updateLayoutAndRedraw()"
+              >
+                锐利
+              </button>
+              <button
+                type="button"
+                class="settings-group-button"
+                :class="{ 'settings-group-button--active': smoothing }"
+                :aria-pressed="smoothing"
+                data-testid="smoothing-on"
+                @click="smoothing = true; updateLayoutAndRedraw()"
+              >
+                平滑
+              </button>
+            </div>
+          </div>
+          <div class="settings-row">
+            <span>机身位置</span>
+            <div class="settings-group" role="group" aria-label="机身位置">
+              <button
+                v-for="position in DEVICE_POSITIONS"
+                :key="position.id"
+                type="button"
+                class="settings-group-button"
+                :class="{ 'settings-group-button--active': devicePosition === position.id }"
+                :aria-pressed="devicePosition === position.id"
+                :data-testid="`device-position-${position.id}`"
+                @click="devicePosition = position.id"
+              >
+                {{ position.label }}
+              </button>
+            </div>
+          </div>
+          <p class="hint">控制手机模型在页面中的垂直位置，工具栏始终留在顶部。</p>
+        </section>
+
+        <section class="settings-section">
+          <h3>按键设置</h3>
+          <div class="settings-row">
+            <span>键盘映射</span>
+            <div class="settings-group" role="group" aria-label="键盘映射" data-testid="keymap">
+              <button
+                v-for="profile in keymapOptions"
+                :key="profile.id"
+                type="button"
+                class="settings-group-button"
+                :class="{ 'settings-group-button--active': keymap === profile.id }"
+                :aria-pressed="keymap === profile.id"
+                :data-testid="`keymap-${profile.id}`"
+                @click="keymap = profile.id; onKeymapChange()"
+              >
+                {{ profile.label }}
+              </button>
+            </div>
+          </div>
+          <div class="settings-switch-row">
+            <div>
+              <strong>显示实体按键</strong>
+              <p>关闭后隐藏机身数字键盘与导航键，仅保留屏幕。</p>
+            </div>
+            <button
+              type="button"
+              class="switch"
+              :class="{ 'switch--on': showKeypad }"
+              role="switch"
+              :aria-checked="showKeypad"
+              aria-label="显示实体按键"
+              data-testid="show-keypad"
+              @click="showKeypad = !showKeypad"
+            >
+              <span class="switch__thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div class="settings-switch-row">
+            <div>
+              <strong>显示按键响应区域</strong>
+              <p>用虚线高亮核对机身按键的响应范围。</p>
+            </div>
+            <button
+              type="button"
+              class="switch"
+              :class="{ 'switch--on': showHits }"
+              role="switch"
+              :aria-checked="showHits"
+              aria-label="显示按键响应区域"
+              data-testid="show-hits"
+              @click="showHits = !showHits"
+            >
+              <span class="switch__thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3>调试设置</h3>
+          <div class="settings-switch-row">
+            <div>
+              <strong>显示 FPS</strong>
+              <p>在页面左上角显示宿主绘制帧率。</p>
+            </div>
+            <button
+              type="button"
+              class="switch"
+              :class="{ 'switch--on': showFps }"
+              role="switch"
+              :aria-checked="showFps"
+              aria-label="显示 FPS"
+              data-testid="show-fps"
+              @click="showFps = !showFps"
+            >
+              <span class="switch__thumb" aria-hidden="true"></span>
+            </button>
+          </div>
           <div class="settings-switch-row">
             <div>
               <strong>vConsole 调试面板</strong>
@@ -1778,25 +2220,6 @@ onBeforeUnmount(() => {
               <span class="switch__thumb" aria-hidden="true"></span>
             </button>
           </div>
-        </section>
-
-        <section class="settings-section">
-          <h3>音频与提示</h3>
-          <p class="hint" data-testid="audio-stats">{{ audioStatsText }}</p>
-          <p class="hint">宿主音量：{{ hostVolumeLabel }}（手机右侧音量键可调）</p>
-          <p v-if="!online" class="hint" data-testid="offline-hint">
-            当前浏览器处于离线状态：网络连接会失败并报告 HOST_UNAVAILABLE，模拟器与本地样本仍可正常运行。
-          </p>
-          <p class="hint">当前键盘映射：{{ keymapSummary }}</p>
-          <p class="hint">
-            Guest 按键：方向键移动，Enter / 空格确认，Esc / 返回退出示例。
-            宿主快捷键：Ctrl/Meta+Enter 启动/暂停切换，Ctrl+Backspace 重置，
-            Ctrl+Shift+S 截图，Ctrl+= / Ctrl+- 缩放。拖放 .mrp 可导入样本库。
-          </p>
-          <p class="hint">
-            功能机系统模式：桌面用方向键选择、OK / 左软键打开、右软键打开选项菜单；
-            应用运行时用工具栏主页按钮返回桌面。
-          </p>
         </section>
       </div>
     </section>
