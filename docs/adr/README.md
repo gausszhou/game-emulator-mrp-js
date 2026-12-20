@@ -20,6 +20,7 @@
 | [ADR-0014](./0014-real-ext-graphics-input-bridge.md) | 真实 `.ext` 图形 / 输入槽接入、真实显存到 Web 帧缓冲的桥接与浏览器字形提供者 | 接受 |
 | [ADR-0015](./0015-real-ext-paths-and-vfs-saves.md) | 真实 `.ext` 路径语义、会话 VFS 与存档持久化 | 接受 |
 | [ADR-0016](./0016-startup-budget-and-real-ext-slot-table.md) | 启动预算 / 帧预算分离、真实扩展槽表补齐与多真实样本加载验证 | 接受 |
+| [ADR-0017](./0017-feature-phone-os-mode.md) | Web 宿主仿功能机 OS 模式：桌面、应用列表、软键菜单与输入路由 | 接受 |
 
 ## 写作约定
 

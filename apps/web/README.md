@@ -37,16 +37,25 @@ MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允�
   `audio/mrp-audio-processor.js` 的 `MrpAudioQueue` 处理欠载 / 上溢并定期回报统计；
   Worker 协议通过 `audio`（`ArrayBuffer` transfer）/ `audio-stop` /
   `audio-volume` / `audio-enabled` 传递音频与宿主开关。
-- **界面**：默认只显示居中仿功能机手机外壳（CSS 绘制的屏幕、听筒、导航键、数字键盘
-  与侧键）和顶部图标工具栏（样本库与诊断、加载示例、选择文件、截图、熄屏、设置）。
+- **界面**：默认只显示居中仿功能机手机外壳（CSS 绘制的屏幕、导航键、数字键盘与侧键）
+  和顶部图标工具栏（OS 模式、加载示例、选择文件、截图、熄屏、设置）。
   启动 / 暂停 / 继续 / 停止 / 重置按钮因工具栏按钮过多暂时隐藏
-  （`SHOW_RUN_CONTROLS = false`，宿主快捷键仍可用）。样本库与可复制的诊断报告
-  （寄存器 / 疑似调用栈 / 最近 API 调用 / 堆泄漏 / Socket / API 黑盒追踪）放在右侧
-  抽屉，由工具栏按钮按需打开；设置对话框包含音频开关与统计（播放帧 / 欠载帧 /
+  （`SHOW_RUN_CONTROLS = false`，宿主快捷键仍可用）。不提供侧边栏与抽屉，样本库
+  通过 OS 模式桌面管理（导入、打开、删除与刷新）；诊断仍可通过会话 API / CLI 获取。
+  设置对话框包含音频开关与统计（播放帧 / 欠载帧 /
   上溢块）、键盘映射、缩放、vConsole 调试面板等。状态（状态、帧数、FPS、后端、音频、
   离线，500ms FPS 窗口）保留在无障碍隐藏区并继续暴露既有 `data-testid`；提示改为页面
   底部居中 toast，故障与错误横幅仅在有内容时显示；响应式布局与安全区适配。vConsole
   默认关闭、动态加载、开关持久化到 `mrp:show-vconsole`；`?vconsole` 可临时开启。
+- **OS 模式**：顶部工具栏的 OS 模式按钮（`data-testid="toggle-os-mode"`）或设置中的
+  「OS 模式（仿功能机桌面）」开关可切换，默认关闭并持久化到 `mrp:os-mode`。开启后
+  手机屏幕内显示仿功能机桌面：状态栏（在线信号 / 时钟 / 电池图标）、九宫格应用列表、
+  空态提示与底部软键栏，把样本库中的 `.mrp` 与内置示例作为已安装应用；方向键 / OK /
+  左右软键 / 数字键（实体按键与键盘均可）可导航，右软键打开选项菜单（打开应用、
+  导入 `.mrp`、删除应用、刷新列表、退出 OS 模式）。应用运行时隐藏桌面并照常把按键
+  送入 Guest；工具栏「主页」按钮停止当前会话返回桌面，应用退出时自动回桌面。
+  桌面下导入 `.mrp` 只安装到样本库、不自动启动。纯逻辑位于 `src/os/shell.ts`，
+  决策见 [ADR-0017](../../docs/adr/0017-feature-phone-os-mode.md)。
 - **内置演示**：`public/samples/hello.mrp`（由 `pnpm demo:mrp` 生成）绘制蓝底、
   红 / 绿块与白框；按任意键（`KEY_DOWN`）绘制黄色块，Esc / 手机「返回 / 挂断」键退出。
 
@@ -81,8 +90,8 @@ pnpm demo:mrp            # 重新生成 public/samples/hello.mrp
 2. 发送 Enter `keydown` 后 `(25,145)` 变为黄色（`KEY_DOWN` 事件回调绘制）；
 3. 点击手机右侧「返回 / 挂断」键后状态镜像变为「已停止」，底部 toast 提示「应用已退出
    （退出码 0）」；
-4. 点击工具栏「样本库与诊断」打开抽屉，点击「复制报告」生成并可复制诊断文本；
-   通过文件选择导入 `test/fixtures/synthetic.mrp` 后样本库列表新增该样本并变为「已就绪」；
+4. 通过文件选择导入 `test/fixtures/synthetic.mrp` 后样本加载为「已就绪」；在 OS 模式
+   下导入后桌面应用列表新增该样本且不自动启动；
 5. Pages 模式下通过 `/game-emulator-mrp-js/` 子路径访问同样可加载 Worker 与样本。
 6. 设置面板切换「启用宿主音频输出」会清空播放队列并停止后续音频；离线事件更新隐藏
    状态镜像中的「离线」标记并显示底部 toast 提示；
@@ -96,11 +105,15 @@ pnpm demo:mrp            # 重新生成 public/samples/hello.mrp
    超级魂斗罗、幻想三国后切换为「已就绪」，按 `Ctrl/Meta+Enter` 进入「运行中」并
    约 60 FPS 步进，Canvas 呈现真实像素；启动 / 早期帧使用核心默认预算
    （8,000,000 帧 / 64,000,000 启动，见 ADR-0016）。
+10. OS 模式：点击工具栏 OS 模式按钮进入桌面，导入 `.mrp` 后只出现为桌面应用；
+    方向键 / OK / 左软键可启动选中应用，工具栏主页按钮或应用退出回到桌面，右软键菜单
+    可刷新列表或删除样本库应用；刷新页面后 OS 模式开关保持。
 
 Node 端对应测试：`apps/web/test/display.test.ts`、`input.test.ts`、`storage.test.ts`、
 `emulator.test.ts`、`networkDriver.test.ts`、`audioOutput.test.ts`、
 `audioPipeline.test.ts`、`diagnosticsReport.test.ts`、`loop.test.ts`、
-`shortcuts.test.ts`、`vconsole.test.ts`，以及根目录 `test/demoSample.test.ts`。
+`shortcuts.test.ts`、`vconsole.test.ts`、`osShell.test.ts`，以及根目录
+`test/demoSample.test.ts`。
 
 ## 许可证
 

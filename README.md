@@ -83,10 +83,12 @@
   [ADR-0013](./docs/adr/0013-real-ext-abi-runtime.md)。
 - **Web 宿主**：`apps/web` 是 Vue 3 + Vite 界面，模拟器运行在 Web Worker 中；默认只
   显示居中的仿功能机手机外壳（软键、方向键、数字键盘、侧边电源 / 音量键与长按连发）
-  和顶部图标工具栏，样本库、诊断报告与设置均按需从抽屉或对话框打开；Canvas 负责
-  RGB565→RGBA 上屏、缩放 / 截图，样本库按 OPFS → IndexedDB → 内存降级，并带可复制的
-  诊断报告与可选的 vConsole 调试面板；网络通过 WebSocket 异步驱动并触发 Guest 网络
-  事件回调，音频通过 Web Audio + AudioWorklet 播放并处理欠载 / 上溢；详见
+  和顶部图标工具栏，可选开启仿功能机 OS 桌面模式（样本库应用九宫格、软键菜单与桌面
+  导航，见 [ADR-0017](./docs/adr/0017-feature-phone-os-mode.md)），不提供侧边栏 /
+  抽屉，设置按需从对话框打开；Canvas 负责 RGB565→RGBA 上屏、缩放 / 截图，样本库按
+  OPFS → IndexedDB → 内存降级并可在 OS 桌面管理，另带可选的 vConsole 调试面板；网络
+  通过 WebSocket 异步驱动并触发 Guest 网络事件回调，音频通过 Web Audio + AudioWorklet
+  播放并处理欠载 / 上溢；详见
   [apps/web/README.md](./apps/web/README.md)。
 - **Host → Guest**：保存现场、注入参数、LR 指向哨兵地址 `0x0001_FFFF`，回调返回命中哨兵即停止本轮执行；同一时刻仅允许一层重入，其余事件排队。
 - **虚拟内存**：零页不映射用于捕获空指针；代码与 `.ext` 区 RWX；独立 RGB565 显存区；堆区与向下增长栈区。

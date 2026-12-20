@@ -29,6 +29,9 @@
   - [ADR-0012](docs/adr/0012-mythroad-lua50-runtime.md)：Mythroad Lua 5.0 字节码运行时、整数语义、安全预算与真实 ABI 隔离
   - [ADR-0013](docs/adr/0013-real-ext-abi-runtime.md)：真实 `.ext` 150 槽 ABI 运行时、同步 ram 文件 / gzip、Lua 会话接入与兼容边界
   - [ADR-0014](docs/adr/0014-real-ext-graphics-input-bridge.md)：真实 `.ext` 图形 / 输入槽、真实显存到 Web 帧缓冲的桥接与浏览器字形提供者
+  - [ADR-0015](docs/adr/0015-real-ext-paths-and-vfs-saves.md)：真实 `.ext` 路径语义、会话 VFS 与存档持久化
+  - [ADR-0016](docs/adr/0016-startup-budget-and-real-ext-slot-table.md)：启动预算 / 帧预算分离、真实扩展槽表补齐与多真实样本加载验证
+  - [ADR-0017](docs/adr/0017-feature-phone-os-mode.md)：Web 宿主仿功能机 OS 模式：桌面、应用列表、软键菜单与输入路由
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界
