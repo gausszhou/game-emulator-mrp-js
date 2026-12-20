@@ -83,8 +83,9 @@
   [ADR-0013](./docs/adr/0013-real-ext-abi-runtime.md)。
 - **Web 宿主**：`apps/web` 是 Vue 3 + Vite 界面，模拟器运行在 Web Worker 中；默认只
   显示居中的仿功能机手机外壳（软键、方向键、数字键盘、侧边电源 / 音量键与长按连发）
-  和顶部图标工具栏，可选开启仿功能机 OS 桌面模式（样本库应用九宫格、软键菜单与桌面
-  导航，见 [ADR-0017](./docs/adr/0017-feature-phone-os-mode.md)），不提供侧边栏 /
+  和顶部图标工具栏，默认进入仿功能机系统桌面模式（样本库应用九宫格、软键菜单与桌面
+  导航，见 [ADR-0017](./docs/adr/0017-feature-phone-os-mode.md) 与
+  [ADR-0018](./docs/adr/0018-feature-phone-mode-default.md)），可切换为直接模式；不提供侧边栏 /
   抽屉，设置按需从对话框打开；Canvas 负责 RGB565→RGBA 上屏、缩放 / 截图，样本库按
   OPFS → IndexedDB → 内存降级并可在 OS 桌面管理，另带可选的 vConsole 调试面板；网络
   通过 WebSocket 异步驱动并触发 Guest 网络事件回调，音频通过 Web Audio + AudioWorklet

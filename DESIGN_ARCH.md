@@ -201,8 +201,9 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   `SHOW_RUN_CONTROLS` 控制，当前为隐藏（宿主快捷键仍可用）；不提供侧边栏 / 抽屉，
   样本库管理通过 OS 模式桌面完成，设置对话框按需打开；状态（状态 / 帧数 / FPS / 后端 /
   音频 / 离线）保留在无障碍隐藏区并继续暴露既有 `data-testid`，提示以底部 toast 呈现；
-- **仿功能机 OS 模式**（[ADR-0017](./adr/0017-feature-phone-os-mode.md)）：宿主可选
-  开启的桌面层，在手机屏幕内叠加状态栏、九宫格应用列表与软键菜单，把内置示例与
+- **仿功能机 OS 模式**（[ADR-0017](./adr/0017-feature-phone-os-mode.md) /
+  [ADR-0018](./adr/0018-feature-phone-mode-default.md)）：宿主默认开启的功能机系统
+  桌面层，可切换为直接模式，在手机屏幕内叠加状态栏、九宫格应用列表与软键菜单，把内置示例与
   样本库中的 `.mrp` 当作已安装应用；应用仍经既有 `loadBytes()` / `MrpSession` 管线
   启动，运行期间按键照常进入 Guest，工具栏主页按钮或应用退出返回桌面。桌面逻辑在
   `apps/web/src/os/shell.ts` 中保持 DOM-free 可测试，键盘采集通过 `interceptKey`

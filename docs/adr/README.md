@@ -21,6 +21,7 @@
 | [ADR-0015](./0015-real-ext-paths-and-vfs-saves.md) | 真实 `.ext` 路径语义、会话 VFS 与存档持久化 | 接受 |
 | [ADR-0016](./0016-startup-budget-and-real-ext-slot-table.md) | 启动预算 / 帧预算分离、真实扩展槽表补齐与多真实样本加载验证 | 接受 |
 | [ADR-0017](./0017-feature-phone-os-mode.md) | Web 宿主仿功能机 OS 模式：桌面、应用列表、软键菜单与输入路由 | 接受 |
+| [ADR-0018](./0018-feature-phone-mode-default.md) | 功能机系统模式默认开启与直接模式切换、真实样本加载验收 | 接受 |
 
 ## 写作约定
 
