@@ -56,6 +56,17 @@ const CLOSE_NETWORK_HELPER_WORDS = [
   0xe8bd_8070, // pop {r4, r5, r6, pc}
 ];
 
+/** helper：调用真实固件槽 1 `mr_free(input)`，用于验证登记指针的回收。 */
+const FREE_INPUT_HELPER_WORDS = [
+  0xe92d_4070, // push {r4, r5, r6, lr}
+  0xe1a0_0002, // mov r0, r2
+  0xe24f_4050, // sub r4, pc, #0x50 -> image+0
+  0xe594_4000, // ldr r4, [r4]       ; table
+  0xe594_4004, // ldr r4, [r4, #4]   ; table[1] mr_free
+  0xe12f_ff34, // blx r4
+  0xe8bd_8070, // pop {r4, r5, r6, pc}
+];
+
 /**
  * helper：保存事件输入指针，调用 `DrawPoint(10, 20, 0xF800)`，然后返回
  * 事件结构中的 param0（`*(r2+4)`），用于同时验证图形槽与事件 bridge。
@@ -199,6 +210,24 @@ describe("RealExtRuntime", () => {
       const call = runtime.callExtension({ bytes: new Uint8Array(0), length: 0 }, 0);
       // 未接入真实网络时假装成功，避免真实应用停在拨号失败提示。
       expect(call.returnValue >>> 0).toBe(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("guest mr_free 释放登记指针后回收指针区计数", async () => {
+    const runtime = await RealExtRuntime.create({
+      filesystem: { read: () => undefined },
+      maxPointerBytes: 4,
+    });
+    try {
+      const image = buildMinimalExt(FREE_INPUT_HELPER_WORDS);
+      runtime.loadExtension({ bytes: image, length: image.length }, 0);
+      const pointer = runtime.register(new Uint8Array(4));
+      expect(runtime.registeredPointerBytes).toBe(4);
+      runtime.callExtension({ pointer, length: 4 }, 0);
+      expect(runtime.registeredPointerBytes).toBe(0);
+      expect(() => runtime.register(new Uint8Array(4))).not.toThrow();
     } finally {
       runtime.close();
     }
