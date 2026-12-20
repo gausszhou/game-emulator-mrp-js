@@ -19,7 +19,9 @@ defineProps<{
     | "camera"
     | "settings"
     | "screen"
-    | "screen-off";
+    | "screen-off"
+    | "os"
+    | "home";
 }>();
 </script>
 
@@ -77,6 +79,18 @@ defineProps<{
     <template v-else-if="name === 'screen'">
       <rect x="4" y="5" width="16" height="11" rx="1.5" />
       <path d="M9 20h6M12 16v4M8 9l2 2M16 9l-2 2" />
+    </template>
+    <template v-else-if="name === 'os'">
+      <rect x="4" y="4" width="16" height="16" rx="2.5" />
+      <path d="M4 8.5h16" />
+      <rect x="7" y="11" width="3" height="3" rx="0.6" />
+      <rect x="12" y="11" width="3" height="3" rx="0.6" />
+      <rect x="7" y="15.5" width="3" height="2" rx="0.5" />
+    </template>
+    <template v-else-if="name === 'home'">
+      <path d="M4 11.5 12 5l8 6.5" />
+      <path d="M6.5 10v9h11v-9" />
+      <path d="M10.5 19v-5h3v5" />
     </template>
     <template v-else>
       <rect x="4" y="5" width="16" height="11" rx="1.5" />

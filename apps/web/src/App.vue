@@ -13,7 +13,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { SessionFault, SessionState } from "@gausszhou/mrp";
 import ToolIcon from "./components/ToolIcon.vue";
-import { APP_SUBTITLE, APP_TITLE, SHOW_RUN_CONTROLS } from "./config.ts";
+import { APP_TITLE, SHOW_RUN_CONTROLS } from "./config.ts";
 import { CanvasPresenter, computeCanvasLayout, type CanvasLayout } from "./display.ts";
 import {
   attachCanvasPointerInput,
@@ -29,7 +29,6 @@ import {
   type PointerTargetLike,
 } from "./input.ts";
 import { shouldTickFrame, type FrameRateCap } from "./loop.ts";
-import { formatDiagnosticsReport } from "./diagnosticsReport.ts";
 import { resolveHostShortcut } from "./shortcuts.ts";
 import { WebAudioSink, type WebAudioSinkStats } from "./audioOutput.ts";
 import {
@@ -37,6 +36,18 @@ import {
   type SampleStore,
   type SampleSummary,
 } from "./storage.ts";
+import {
+  appGlyph,
+  appHue,
+  buildOsApps,
+  formatOsClock,
+  moveOsMenuSelection,
+  moveOsSelection,
+  osMenuActionsFor,
+  type OsApp,
+  type OsDirection,
+  type OsMenuActionId,
+} from "./os/shell.ts";
 import {
   WorkerEmulatorClient,
   type ClientCallbacks,
@@ -61,8 +72,6 @@ const screenWidth = ref(240);
 const screenHeight = ref(320);
 const fault = ref<SessionFault | undefined>(undefined);
 const errorMessage = ref<string | null>(null);
-const diagnosticsText = ref("");
-const diagnosticsError = ref<string | null>(null);
 const notice = ref<string | null>(null);
 const audioEnabled = ref(true);
 const audioStats = shallowRef<WebAudioSinkStats | null>(null);
@@ -82,11 +91,35 @@ const frameCap = ref<FrameRateCap>(60);
 const keymap = ref<KeymapProfileId>("default");
 const showKeypad = ref(true);
 const showSettings = ref(false);
-const showPanel = ref(false);
 const screenOn = ref(true);
 const pressedCodes = ref<ReadonlySet<number>>(new Set<number>());
 const hostVolume = ref(1);
 const showVConsole = ref(new URLSearchParams(window.location.search).has("vconsole"));
+const OS_MODE_STORAGE_KEY = "mrp:os-mode";
+
+function readStoredFlag(key: string): boolean {
+  try {
+    return localStorage.getItem(key) === "1";
+  } catch {
+    // 隐私模式等场景下 localStorage 可能不可读；保持默认值。
+    return false;
+  }
+}
+
+function writeStoredFlag(key: string, enabled: boolean): void {
+  try {
+    localStorage.setItem(key, enabled ? "1" : "0");
+  } catch {
+    // 隐私模式等场景下 localStorage 可能不可写；本次会话内仍生效。
+  }
+}
+
+const osEnabled = ref(readStoredFlag(OS_MODE_STORAGE_KEY));
+const osView = ref<"home" | "app">("home");
+const osMenuOpen = ref(false);
+const osSelected = ref(0);
+const osMenuIndex = ref(0);
+const osClock = ref(formatOsClock(new Date()));
 try {
   if (localStorage.getItem("mrp:show-vconsole") === "1") showVConsole.value = true;
 } catch {
@@ -102,6 +135,14 @@ watch(
       // 隐私模式等场景下 localStorage 可能不可写；vConsole 仍可临时使用。
     }
     syncVConsole(visible);
+  },
+  { immediate: true },
+);
+
+watch(
+  osEnabled,
+  (enabled) => {
+    writeStoredFlag(OS_MODE_STORAGE_KEY, enabled);
   },
   { immediate: true },
 );
@@ -133,6 +174,8 @@ let audioSink: WebAudioSink | null = null;
 let audioStatsTimer: number | undefined;
 let fpsLastAt = 0;
 let fpsLastFrameCount = 0;
+let osClockTimer: number | undefined;
+const osCapturedKeydowns = new Set<number>();
 const ZOOM_LEVELS = [0.5, 1, 1.25, 1.5, 2] as const;
 const DEVICE_SCREEN_CSS_WIDTH = 240;
 const HOST_VOLUME_STEPS = [0, 0.2, 0.4, 0.6, 0.8, 1] as const;
@@ -237,6 +280,34 @@ const audioStatsText = computed(() => {
   return `音频：${state} · 播放 ${stats.playedFrames} 帧 · 欠载 ${stats.underrunFrames} 帧 · 上溢 ${stats.overrunChunks} 块`;
 });
 
+const osHomeActive = computed(() => osEnabled.value && osView.value === "home");
+const osApps = computed<OsApp[]>(() => buildOsApps(library.value));
+const osCurrentApp = computed<OsApp | undefined>(
+  () => osApps.value[osSelected.value],
+);
+const osMenuActions = computed(() => osMenuActionsFor(osCurrentApp.value));
+
+watch(osApps, (apps) => {
+  if (apps.length === 0) {
+    osSelected.value = 0;
+    return;
+  }
+  if (osSelected.value >= apps.length) {
+    osSelected.value = apps.length - 1;
+  }
+});
+
+watch(osMenuActions, (actions) => {
+  if (actions.length === 0) {
+    osMenuIndex.value = 0;
+    osMenuOpen.value = false;
+    return;
+  }
+  if (osMenuIndex.value >= actions.length) {
+    osMenuIndex.value = actions.length - 1;
+  }
+});
+
 function createCallbacks(): ClientCallbacks {
   return {
     onFrame: handleFrame,
@@ -302,6 +373,13 @@ function handleState(info: StateInfo): void {
       info.exitCode === undefined
         ? "应用已退出"
         : `应用已退出（退出码 ${info.exitCode}）`;
+    if (osEnabled.value && osView.value === "app") {
+      osMenuOpen.value = false;
+      osCapturedKeydowns.clear();
+      inputQueue.clear();
+      osView.value = "home";
+      void refreshLibrary();
+    }
   }
 }
 
@@ -316,7 +394,6 @@ function reportFault(next: SessionFault): void {
   ) {
     console.error("模拟器运行故障：", next);
   }
-  void refreshDiagnostics();
 }
 
 function handleClientError(message: string, error?: unknown): void {
@@ -370,8 +447,207 @@ function bindKeyboardInput(): void {
   keyboardHandle = attachKeyboardInput(
     window as unknown as KeyboardTargetLike,
     inputQueue,
-    { keymap: keymap.value },
+    {
+      keymap: keymap.value,
+      interceptKey: (kind, code) => interceptOsKey(kind, code),
+    },
   );
+}
+
+/**
+ * OS 桌面优先消费按键；返回 true 表示已消费，不再写入 Guest 输入队列。
+ * keydown 被消费后记录 code，保证后续 keyup 也不会误送给 Guest。
+ */
+function interceptOsKey(kind: "keydown" | "keyup", code: number): boolean {
+  if (kind === "keydown") {
+    if (!osHomeActive.value) return false;
+    osCapturedKeydowns.add(code);
+    handleOsShellKey(code);
+    return true;
+  }
+  if (osCapturedKeydowns.delete(code)) return true;
+  return osHomeActive.value;
+}
+
+function handleOsShellKey(code: number): void {
+  if (osMenuOpen.value) {
+    handleOsMenuKey(code);
+    return;
+  }
+  if (code === MRP_KEY.SOFT_RIGHT) {
+    osMenuOpen.value = true;
+    osMenuIndex.value = 0;
+    return;
+  }
+  if (
+    code === MRP_KEY.UP ||
+    code === MRP_KEY.DOWN ||
+    code === MRP_KEY.LEFT ||
+    code === MRP_KEY.RIGHT
+  ) {
+    const direction: OsDirection =
+      code === MRP_KEY.UP
+        ? "up"
+        : code === MRP_KEY.DOWN
+          ? "down"
+          : code === MRP_KEY.LEFT
+            ? "left"
+            : "right";
+    osSelected.value = moveOsSelection(
+      osSelected.value,
+      osApps.value.length,
+      direction,
+    );
+    return;
+  }
+  if (code === MRP_KEY.ENTER || code === MRP_KEY.SOFT_LEFT) {
+    void launchOsApp(osCurrentApp.value);
+    return;
+  }
+  if (code >= MRP_KEY.DIGIT_1 && code <= MRP_KEY.DIGIT_9) {
+    const index = code - MRP_KEY.DIGIT_1;
+    if (index < osApps.value.length) osSelected.value = index;
+  }
+}
+
+function handleOsMenuKey(code: number): void {
+  if (code === MRP_KEY.UP || code === MRP_KEY.DOWN) {
+    osMenuIndex.value = moveOsMenuSelection(
+      osMenuIndex.value,
+      osMenuActions.value.length,
+      code === MRP_KEY.UP ? "up" : "down",
+    );
+    return;
+  }
+  if (code === MRP_KEY.SOFT_RIGHT || code === MRP_KEY.ESCAPE) {
+    osMenuOpen.value = false;
+    return;
+  }
+  if (code === MRP_KEY.ENTER || code === MRP_KEY.SOFT_LEFT) {
+    void activateOsMenuAction(osMenuActions.value[osMenuIndex.value]?.id);
+  }
+}
+
+function onOsAppClick(index: number): void {
+  osSelected.value = index;
+  osMenuOpen.value = false;
+  void launchOsApp(osApps.value[index]);
+}
+
+async function activateOsMenuAction(action: OsMenuActionId | undefined): Promise<void> {
+  switch (action) {
+    case "open":
+      osMenuOpen.value = false;
+      await launchOsApp(osCurrentApp.value);
+      return;
+    case "import":
+      osMenuOpen.value = false;
+      openFilePicker();
+      return;
+    case "delete": {
+      const app = osCurrentApp.value;
+      osMenuOpen.value = false;
+      if (app === undefined || app.source.kind !== "sample") return;
+      const sampleId = app.source.sampleId;
+      const target = library.value.find((item) => item.id === sampleId);
+      if (target !== undefined) await deleteLibrarySample(target);
+      return;
+    }
+    case "refresh":
+      osMenuOpen.value = false;
+      await refreshLibrary();
+      notice.value = "应用列表已刷新";
+      return;
+    case "exit-os":
+      osMenuOpen.value = false;
+      setOsMode(false);
+      return;
+    case undefined:
+      return;
+  }
+}
+
+async function launchOsApp(app: OsApp | undefined): Promise<void> {
+  if (app === undefined || busy.value) return;
+  osMenuOpen.value = false;
+  inputQueue.clear();
+  try {
+    let bytes: Uint8Array;
+    if (app.source.kind === "bundled") {
+      busy.value = true;
+      try {
+        bytes = await fetchBundledDemoBytes();
+      } finally {
+        busy.value = false;
+      }
+    } else {
+      if (store === null) {
+        errorMessage.value = "样本库尚未初始化，无法启动应用";
+        return;
+      }
+      const loaded = await store.load(app.source.sampleId);
+      if (loaded === undefined) {
+        errorMessage.value = `应用文件不存在：${app.fileName}`;
+        return;
+      }
+      bytes = loaded;
+    }
+    await loadBytes(bytes, app.fileName);
+  } catch (error) {
+    console.error(`启动应用 ${app.fileName} 失败：`, error);
+    errorMessage.value = `启动失败：${describeError(error)}`;
+    return;
+  }
+  if (status.value === "ready") {
+    osView.value = "app";
+    handleStart();
+  }
+}
+
+function showOsHome(): void {
+  if (!osEnabled.value) return;
+  osMenuOpen.value = false;
+  osCapturedKeydowns.clear();
+  releaseActiveVirtualKeys();
+  inputQueue.clear();
+  if (client !== null && (status.value === "running" || status.value === "paused")) {
+    client.stop();
+  }
+  osView.value = "home";
+  void refreshLibrary();
+}
+
+function setOsMode(enabled: boolean): void {
+  if (osEnabled.value === enabled) return;
+  osEnabled.value = enabled;
+  osMenuOpen.value = false;
+  osCapturedKeydowns.clear();
+  inputQueue.clear();
+  if (enabled) {
+    osView.value = "home";
+    if (client !== null && (status.value === "running" || status.value === "paused")) {
+      client.stop();
+    }
+    notice.value = "OS 模式：已回到桌面";
+    void refreshLibrary();
+  } else {
+    notice.value = "已退出 OS 模式";
+  }
+}
+
+function toggleOsMode(): void {
+  setOsMode(!osEnabled.value);
+}
+
+function onOsModeToggle(event: Event): void {
+  setOsMode((event.target as HTMLInputElement).checked);
+}
+
+/** OS 模式下进入应用画面；桌面层隐藏，按键照常送往 Guest。 */
+function enterOsAppView(): void {
+  if (!osEnabled.value) return;
+  osMenuOpen.value = false;
+  osView.value = "app";
 }
 
 async function loadBytes(
@@ -387,8 +663,6 @@ async function loadBytes(
   busy.value = true;
   errorMessage.value = null;
   fault.value = undefined;
-  diagnosticsText.value = "";
-  diagnosticsError.value = null;
   notice.value = null;
   try {
     const result = await client.load(bytes, {
@@ -423,19 +697,26 @@ async function loadBytes(
   }
 }
 
+async function fetchBundledDemoBytes(): Promise<Uint8Array> {
+  const response = await fetch(`${import.meta.env.BASE_URL}samples/hello.mrp`);
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} ${response.statusText}`);
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 async function loadBundledDemo(autoStart = false): Promise<void> {
   if (busy.value) return;
   busy.value = true;
   errorMessage.value = null;
   try {
-    const response = await fetch(`${import.meta.env.BASE_URL}samples/hello.mrp`);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText}`);
-    }
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const bytes = await fetchBundledDemoBytes();
     busy.value = false;
     await loadBytes(bytes, "hello.mrp");
-    if (autoStart && status.value === "ready") handleStart();
+    if (autoStart && status.value === "ready") {
+      enterOsAppView();
+      handleStart();
+    }
   } catch (error) {
     busy.value = false;
     console.error("加载内置示例失败：", error);
@@ -445,6 +726,7 @@ async function loadBundledDemo(autoStart = false): Promise<void> {
 
 function handleStart(): void {
   if (client === null || !canStart.value) return;
+  if (osHomeActive.value) return;
   errorMessage.value = null;
   fault.value = undefined;
   notice.value = null;
@@ -465,6 +747,7 @@ function handleStop(): void {
 }
 
 async function handleReset(): Promise<void> {
+  if (osHomeActive.value) return;
   if (currentBytes === null) return;
   const bytes = currentBytes;
   const name = loadedName.value ?? "sample.mrp";
@@ -508,21 +791,6 @@ async function refreshLibrary(): Promise<void> {
   }
 }
 
-async function loadLibrarySample(sample: SampleSummary): Promise<void> {
-  if (store === null) return;
-  try {
-    const bytes = await store.load(sample.id);
-    if (bytes === undefined) {
-      errorMessage.value = `样本文件不存在：${sample.name}`;
-      return;
-    }
-    await loadBytes(bytes, sample.name);
-  } catch (error) {
-    console.error(`加载样本 ${sample.name} 失败：`, error);
-    errorMessage.value = `加载样本失败：${describeError(error)}`;
-  }
-}
-
 async function deleteLibrarySample(sample: SampleSummary): Promise<void> {
   if (store === null) return;
   try {
@@ -537,13 +805,17 @@ async function deleteLibrarySample(sample: SampleSummary): Promise<void> {
 
 async function importFiles(files: readonly File[]): Promise<void> {
   if (store === null || files.length === 0) return;
+  // OS 桌面模式下导入即“安装应用”：只写入样本库并刷新桌面，不自动加载到画布。
+  const stayOnOsHome = osHomeActive.value;
   let firstImported = false;
+  let importedCount = 0;
   for (const file of files) {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       await store.save(file.name, bytes);
+      importedCount += 1;
       await refreshLibrary();
-      if (!firstImported) {
+      if (!stayOnOsHome && !firstImported) {
         firstImported = true;
         await loadBytes(bytes, file.name);
       }
@@ -551,6 +823,9 @@ async function importFiles(files: readonly File[]): Promise<void> {
       console.error(`导入 ${file.name} 失败：`, error);
       errorMessage.value = `导入 ${file.name} 失败：${describeError(error)}`;
     }
+  }
+  if (stayOnOsHome && importedCount > 0) {
+    notice.value = `已导入 ${importedCount} 个应用`;
   }
 }
 
@@ -581,58 +856,15 @@ async function onDrop(event: DragEvent): Promise<void> {
   }
 }
 
-async function refreshDiagnostics(): Promise<void> {
-  if (client === null || !hasLoaded.value) return;
-  try {
-    const diagnostics = await client.diagnostics();
-    diagnosticsText.value = formatDiagnosticsReport(diagnostics);
-    diagnosticsError.value = null;
-  } catch (error) {
-    console.error("读取诊断失败：", error);
-    diagnosticsError.value = `读取诊断失败：${describeError(error)}`;
-  }
-}
-
-async function copyDiagnostics(): Promise<void> {
-  if (diagnosticsText.value === "" && hasLoaded.value) {
-    await refreshDiagnostics();
-  }
-  const text = diagnosticsText.value;
-  if (text === "") return;
-  try {
-    if (navigator.clipboard?.writeText !== undefined) {
-      await navigator.clipboard.writeText(text);
-      notice.value = "诊断报告已复制到剪贴板";
-      return;
-    }
-    throw new Error("clipboard unavailable");
-  } catch {
-    try {
-      const area = document.createElement("textarea");
-      area.value = text;
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.focus();
-      area.select();
-      const copied = document.execCommand("copy");
-      area.remove();
-      notice.value = copied
-        ? "诊断报告已复制到剪贴板"
-        : "复制失败，请手动选择诊断文本";
-    } catch {
-      notice.value = "复制失败，请手动选择诊断文本";
-    }
-  }
-}
-
 function onKeyDown(code: number): void {
   setKeyPressed(code, true);
+  if (interceptOsKey("keydown", code)) return;
   inputQueue.pushKey("keydown", code);
 }
 
 function onKeyUp(code: number): void {
   setKeyPressed(code, false);
+  if (interceptOsKey("keyup", code)) return;
   inputQueue.pushKey("keyup", code);
 }
 
@@ -704,14 +936,8 @@ function toggleScreen(): void {
   notice.value = screenOn.value ? "屏幕已点亮" : "屏幕已熄灭";
 }
 
-function togglePanel(): void {
-  showPanel.value = !showPanel.value;
-  if (showPanel.value) showSettings.value = false;
-}
-
 function toggleSettings(): void {
   showSettings.value = !showSettings.value;
-  if (showSettings.value) showPanel.value = false;
 }
 
 function applyAudioVolume(): void {
@@ -816,12 +1042,6 @@ function onHostShortcut(event: KeyboardEvent): void {
   }
 }
 
-function formatBytes(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-  return `${(size / 1024 / 1024).toFixed(2)} MB`;
-}
-
 function loop(timestamp: number): void {
   rafHandle = requestAnimationFrame(loop);
   if (client === null) return;
@@ -863,6 +1083,10 @@ onMounted(async () => {
   audioSink.setEnabled(audioEnabled.value);
   applyAudioVolume();
   audioStatsTimer = window.setInterval(refreshAudioStats, 500);
+  osClock.value = formatOsClock(new Date());
+  osClockTimer = window.setInterval(() => {
+    osClock.value = formatOsClock(new Date());
+  }, 1000);
   let createdClient: EmulatorClient;
   try {
     createdClient = await createEmulatorClient();
@@ -890,7 +1114,8 @@ onMounted(async () => {
   window.addEventListener("pointercancel", onGlobalPointerEnd);
   updateLayoutAndRedraw();
   rafHandle = requestAnimationFrame(loop);
-  await loadBundledDemo(true);
+  // OS 模式下进入仿功能机桌面，由桌面启动应用；单应用模式保持原来的自动加载示例。
+  if (!osHomeActive.value) await loadBundledDemo(true);
 });
 
 onBeforeUnmount(() => {
@@ -907,6 +1132,10 @@ onBeforeUnmount(() => {
   if (audioStatsTimer !== undefined) {
     window.clearInterval(audioStatsTimer);
     audioStatsTimer = undefined;
+  }
+  if (osClockTimer !== undefined) {
+    window.clearInterval(osClockTimer);
+    osClockTimer = undefined;
   }
   detachPointer();
   keyboardHandle?.detach();
@@ -948,15 +1177,25 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="tool-btn"
-              :class="{ 'tool-btn--active': showPanel }"
-              :aria-expanded="showPanel"
-              :aria-pressed="showPanel"
-              data-testid="toggle-panel"
-              aria-label="样本库与诊断"
-              title="样本库与诊断"
-              @click="togglePanel"
+              :class="{ 'tool-btn--active': osEnabled }"
+              :aria-pressed="osEnabled"
+              data-testid="toggle-os-mode"
+              :aria-label="osEnabled ? '退出 OS 模式' : '进入 OS 模式'"
+              :title="osEnabled ? '退出 OS 模式' : '进入 OS 模式（仿功能机桌面）'"
+              @click="toggleOsMode"
             >
-              <ToolIcon name="panel" />
+              <ToolIcon name="os" />
+            </button>
+            <button
+              v-if="osEnabled && osView === 'app'"
+              type="button"
+              class="tool-btn"
+              data-testid="os-home"
+              aria-label="返回 OS 桌面"
+              title="返回 OS 桌面"
+              @click="showOsHome"
+            >
+              <ToolIcon name="home" />
             </button>
             <button
               type="button"
@@ -1093,9 +1332,6 @@ onBeforeUnmount(() => {
               @contextmenu.prevent
               @selectstart.prevent
             >
-              <span class="device__led" :class="`device__led--${status}`" aria-hidden="true"></span>
-              <div class="device__earpiece" aria-hidden="true"></div>
-
               <div class="device__screen">
                 <div
                   class="device__screen-host"
@@ -1108,9 +1344,76 @@ onBeforeUnmount(() => {
                     data-testid="screen"
                     aria-label="MRP 屏幕"
                   ></canvas>
+                  <div
+                    v-if="osHomeActive"
+                    class="os-shell"
+                    data-testid="os-shell"
+                    aria-label="MRP OS 桌面"
+                  >
+                    <header class="os-shell__status">
+                      <span
+                        class="os-shell__signal"
+                        :class="{ 'is-offline': !online }"
+                        aria-hidden="true"
+                      >
+                        <i></i><i></i><i></i><i></i>
+                      </span>
+                      <span class="os-shell__clock">{{ osClock }}</span>
+                      <span class="os-shell__battery" aria-hidden="true"><i></i></span>
+                    </header>
+                    <div class="os-shell__heading">
+                      <strong>应用</strong>
+                      <span>{{ osApps.length }} 个 · 已安装</span>
+                    </div>
+                    <div class="os-shell__grid" role="listbox" aria-label="已安装应用">
+                      <button
+                        v-for="(app, index) in osApps"
+                        :key="app.key"
+                        type="button"
+                        class="os-app"
+                        :class="{ 'os-app--selected': index === osSelected }"
+                        role="option"
+                        :aria-selected="index === osSelected"
+                        :aria-label="app.name"
+                        :data-testid="`os-app-${index}`"
+                        @click="onOsAppClick(index)"
+                      >
+                        <span
+                          class="os-app__icon"
+                          :style="{ '--app-hue': appHue(app.key) }"
+                          aria-hidden="true"
+                        >{{ appGlyph(app.name) }}</span>
+                        <span class="os-app__name">{{ app.name }}</span>
+                      </button>
+                    </div>
+                    <p v-if="library.length === 0" class="os-shell__hint">
+                      导入 .mrp 文件即可添加到桌面
+                    </p>
+                    <footer class="os-shell__softbar">
+                      <span>{{ osMenuOpen ? "选择" : "打开" }}</span>
+                      <span>{{ osMenuOpen ? "返回" : "选项" }}</span>
+                    </footer>
+                    <div v-if="osMenuOpen" class="os-menu" data-testid="os-menu" role="menu">
+                      <div class="os-menu__title">{{ osCurrentApp?.name ?? "应用" }}</div>
+                      <button
+                        v-for="(action, index) in osMenuActions"
+                        :key="action.id"
+                        type="button"
+                        class="os-menu__item"
+                        :class="{
+                          'os-menu__item--selected': index === osMenuIndex,
+                          'os-menu__item--danger': action.danger === true,
+                        }"
+                        role="menuitem"
+                        :data-testid="`os-menu-${action.id}`"
+                        @click.stop="activateOsMenuAction(action.id)"
+                      >
+                        {{ action.label }}
+                      </button>
+                    </div>
+                  </div>
                   <div v-if="busy" class="stage-overlay">正在加载…</div>
-                  <div v-else-if="!hasLoaded" class="stage-hint">
-                    <span class="stage-hint__mark" aria-hidden="true">MRP</span>
+                  <div v-else-if="!hasLoaded && !osHomeActive" class="stage-hint">
                     <strong>拖入 .mrp 开始运行</strong>
                     <span class="stage-hint__text">或使用上方工具栏加载文件</span>
                     <div class="stage-hint__actions">
@@ -1132,8 +1435,6 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </div>
-
-              <div class="device__wordmark" aria-hidden="true">MRP</div>
 
               <div
                 v-if="showKeypad"
@@ -1333,7 +1634,7 @@ onBeforeUnmount(() => {
         </div>
 
         <section
-          v-if="fault || errorMessage || diagnosticsError"
+          v-if="fault || errorMessage"
           class="alert"
           data-testid="fault"
           role="alert"
@@ -1349,135 +1650,9 @@ onBeforeUnmount(() => {
           <template v-else-if="errorMessage">
             <strong>错误</strong><span>{{ errorMessage }}</span>
           </template>
-          <template v-else>
-            <strong>诊断错误</strong><span>{{ diagnosticsError }}</span>
-          </template>
         </section>
       </section>
     </main>
-
-    <div
-      v-if="showPanel"
-      class="drawer-backdrop"
-      aria-hidden="true"
-      @click="showPanel = false"
-    ></div>
-    <aside
-      v-if="showPanel"
-      class="drawer"
-      data-testid="drawer"
-      role="dialog"
-      aria-modal="true"
-      aria-label="样本库与诊断"
-    >
-      <header class="drawer__head">
-        <div>
-          <h2>样本库与诊断</h2>
-          <p>{{ APP_TITLE }} · {{ APP_SUBTITLE }}</p>
-        </div>
-        <button
-          type="button"
-          class="icon-button"
-          data-testid="close-panel"
-          aria-label="关闭样本库与诊断"
-          title="关闭"
-          @click="showPanel = false"
-        >
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-          </svg>
-        </button>
-      </header>
-      <div class="drawer__body">
-        <section class="panel">
-          <div class="panel__head">
-            <div>
-              <h2>样本库</h2>
-              <p class="panel__sub">选择、导入并管理本地 .mrp 文件</p>
-            </div>
-            <span class="tag" data-testid="library-backend">{{ backendLabel }}</span>
-          </div>
-          <button
-            class="btn btn--primary block"
-            data-testid="library-load-demo"
-            :disabled="busy"
-            @click="loadBundledDemo(true)"
-          >
-            加载内置示例 hello.mrp
-          </button>
-          <ul class="sample-list" data-testid="sample-list">
-            <li v-for="sample in library" :key="sample.id">
-              <div class="sample-info">
-                <strong>{{ sample.name }}</strong>
-                <span>{{ formatBytes(sample.size) }}</span>
-              </div>
-              <div class="sample-actions">
-                <button
-                  class="btn btn--small"
-                  :disabled="busy"
-                  data-testid="load-sample"
-                  @click="loadLibrarySample(sample)"
-                >
-                  加载
-                </button>
-                <button
-                  class="btn btn--small btn--danger"
-                  data-testid="delete-sample"
-                  @click="deleteLibrarySample(sample)"
-                >
-                  删除
-                </button>
-              </div>
-            </li>
-            <li v-if="library.length === 0" class="empty">
-              暂无已保存样本；拖入 .mrp 文件或点击顶部文件夹图标。
-            </li>
-          </ul>
-        </section>
-
-        <section class="panel diagnostics">
-          <div class="panel__head">
-            <div>
-              <h2>运行诊断</h2>
-              <p class="panel__sub">寄存器、API 调用与堆信息</p>
-            </div>
-            <div class="inline-actions">
-              <button class="btn btn--small" :disabled="!hasLoaded" @click="refreshDiagnostics">
-                刷新
-              </button>
-              <button
-                class="btn btn--small"
-                data-testid="copy-diagnostics"
-                :disabled="!hasLoaded"
-                @click="copyDiagnostics"
-              >
-                复制报告
-              </button>
-            </div>
-          </div>
-          <pre v-if="diagnosticsText" class="diagnostics-text" data-testid="diagnostics">{{ diagnosticsText }}</pre>
-          <p v-else class="hint">
-            加载样本后点击「刷新」查看寄存器快照、最近 API 调用与堆信息。
-          </p>
-        </section>
-
-        <section class="panel about">
-          <h2>说明</h2>
-          <p>
-            仅 Web 宿主 · GPLv2 · 合成样本由仓库脚本生成，不含任何商业内容。
-          </p>
-          <p>
-            模拟器在 Web Worker 中运行，不阻塞页面主线程；帧像素通过
-            <code>ArrayBuffer</code> 转移回主线程上屏。
-          </p>
-          <p>
-            手机键盘映射到 MRP 按键：左右软键、方向键与确认键、数字键
-            <code>0–9</code>、<code>*</code>、<code>#</code> 均可点击；方向键与数字键
-            支持长按连发。手机右侧电源键可熄灭 / 点亮屏幕，音量键调节宿主音量。
-          </p>
-        </section>
-      </div>
-    </aside>
 
     <div
       v-if="showSettings"
@@ -1562,6 +1737,15 @@ onBeforeUnmount(() => {
               />
               启用宿主音频输出
             </label>
+            <label class="check">
+              <input
+                :checked="osEnabled"
+                type="checkbox"
+                data-testid="os-mode"
+                @change="onOsModeToggle"
+              />
+              OS 模式（仿功能机桌面）
+            </label>
           </div>
         </section>
 
@@ -1599,6 +1783,10 @@ onBeforeUnmount(() => {
             Guest 按键：方向键移动，Enter / 空格确认，Esc / 返回退出示例。
             宿主快捷键：Ctrl/Meta+Enter 启动/暂停切换，Ctrl+Backspace 重置，
             Ctrl+Shift+S 截图，Ctrl+= / Ctrl+- 缩放。拖放 .mrp 可导入样本库。
+          </p>
+          <p class="hint">
+            OS 模式：桌面用方向键选择、OK / 左软键打开、右软键打开选项菜单；
+            应用运行时用工具栏主页按钮返回桌面。
           </p>
         </section>
       </div>
