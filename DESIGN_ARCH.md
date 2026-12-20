@@ -196,20 +196,27 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   指针捕获）以及侧边电源 / 音量键；宿主控制快捷键（Ctrl+Enter 启停、Ctrl+Backspace
   重置、Ctrl+Shift+S 截图、Ctrl+=/- 缩放）；焦点在输入框、contenteditable 或 vConsole
   面板内部时跳过键盘采集与宿主快捷键；
-- **极简界面**：页面默认只有居中手机外壳与顶部图标工具栏（OS 模式、加载示例、选择
-  文件、截图、熄屏、设置）；启动 / 暂停 / 继续 / 停止 / 重置按钮由 `config.ts` 的
-  `SHOW_RUN_CONTROLS` 控制，当前为隐藏（宿主快捷键仍可用）；不提供侧边栏 / 抽屉，
-  样本库管理通过 OS 模式桌面完成，设置对话框按需打开；状态（状态 / 帧数 / FPS / 后端 /
-  音频 / 离线）保留在无障碍隐藏区并继续暴露既有 `data-testid`，提示以底部 toast 呈现；
+- **极简界面**：页面默认只有居中手机外壳与顶部图标工具栏（选择文件、设置、功能机
+  系统模式、主页、截图、熄屏、全屏，顺序参考 J2ME 宿主）；启动 / 暂停 / 继续 / 停止 /
+  重置按钮由 `config.ts` 的 `SHOW_RUN_CONTROLS` 控制，当前为隐藏（宿主快捷键仍可用）；
+  不提供侧边栏 / 抽屉，应用列表与应用商店在手机屏幕内管理，设置对话框按需打开；状态
+  （状态 / 帧数 / FPS / 后端 / 音频 / 离线 / 模式 / 视图）保留在无障碍隐藏区并继续
+  暴露既有 `data-testid`，提示以底部 toast 呈现；
 - **仿功能机 OS 模式**（[ADR-0017](./adr/0017-feature-phone-os-mode.md) /
   [ADR-0018](./adr/0018-feature-phone-mode-default.md)）：宿主默认开启的功能机系统
-  桌面层，可切换为直接模式，在手机屏幕内叠加状态栏、九宫格应用列表与软键菜单，把内置示例与
-  样本库中的 `.mrp` 当作已安装应用；应用仍经既有 `loadBytes()` / `MrpSession` 管线
-  启动，运行期间按键照常进入 Guest，工具栏主页按钮或应用退出返回桌面。桌面逻辑在
+  桌面层（[ADR-0021](./adr/0021-feature-phone-home-toolbar-settings.md)）：默认先进入
+  带时钟 / 日期的手机主页，左软键 / OK 进入九宫格应用列表、右软键进入应用商店；样本库
+  中的 `.mrp` 作为已安装应用，应用仍经既有 `loadBytes()` / `MrpSession` 管线启动，
+  运行期间按键照常进入 Guest，工具栏主页按钮或应用退出返回手机主页。桌面逻辑在
   `apps/web/src/os/shell.ts` 中保持 DOM-free 可测试，键盘采集通过 `interceptKey`
   回调让宿主优先消费桌面按键；不新增核心或 `.ext` 接口；
+- **在线应用商店**（[ADR-0019](./adr/0019-online-app-store.md)）：OS 桌面固定提供
+  “应用商店”入口，预置五个在线 `.mrp` 地址，用户在手机屏幕内按条下载并写入样本库，
+  支持安装中 / 已安装 / 失败重试状态与安装后打开；目录与状态逻辑位于
+  `apps/web/src/os/store.ts`，下载与持久化复用宿主 `fetch` 与 `SampleStore`；
 - **样本库**：`SampleStore` 的 OPFS / IndexedDB / 内存后端与自动降级；文件选择 / 拖放
-  导入 `.mrp`；内置合成演示 `apps/web/public/samples/hello.mrp`（`pnpm demo:mrp` 生成）；
+  导入 `.mrp`；`apps/web/public/samples/hello.mrp` 仅保留为测试用合成样本
+  （`pnpm demo:mrp` 生成），不再作为产品内置示例自动加载；
 - **诊断**：`diagnostics()` 增加 `guestCallStack`（从 SP 向上扫描栈上指向代码段的返回
   地址，启发式）；`formatDiagnosticsReport` 输出状态、故障、寄存器、疑似调用栈、
   最近 API 调用、堆泄漏与 Socket，可一键复制；设置面板可按需开启 vConsole 调试
@@ -339,7 +346,9 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   `MrpSession` 拆分启动预算与帧预算，`LuaSessionBackend.start()` 在启动阶段使用
   `startupInstructionBudget`（默认 64,000,000）并在帧循环恢复 `frameInstructionBudget`
   （默认 8,000,000）；真实扩展预算耗尽归入 `budget` 故障。`RealExtRuntime` 按参考
-  固件更正 51–90 槽名并登记网络 / 菜单等占位槽（网络 81–90 返回 `MR_FAILED`），同时
+  固件更正 51–90 槽名并登记网络 / 菜单等占位槽；网络 81–90 在离线环境假装成功，
+  字符串 / 文件指针在 guest `mr_free` 时回收且上限与 guest 堆一致
+  （[ADR-0020](./adr/0020-real-ext-fake-network-and-pointer-reclaim.md)），同时
   以自造扩展测试锁定启动预算隔离与槽 82。四个本地真实样本（PvZ、反恐特警2、
   超级魂斗罗、幻想三国）可创建会话、启动并步进帧；
 - 当前限制：真实音频 / 网络能力、宿主对话框 / 菜单等 UI 槽（69–77 目前为占位）、

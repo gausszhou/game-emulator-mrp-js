@@ -141,10 +141,13 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
 - 兼容注意：ram 文件解压缓冲区预留尾部 padding；仅 `$` ram 文件路径把返回指针写到
   `filelen+4`；真实 `mr_free` 对缓冲区内部指针的释放采取忽略策略。这些措施不影响
   合成 `AbiBridge`；详见 ADR-0013；
-- 真实 `.ext` 的绘制 / 输入已接入；真实音频 / 网络能力（81–90 目前返回
-  `MR_FAILED` 占位）、宿主对话框 / 菜单等 UI 槽（69–77 为占位）、
+- 真实 `.ext` 的绘制 / 输入已接入；网络 / 短信 / 拨号槽在离线环境假装成功（81–90
+  返回成功 / 伪句柄，见 [ADR-0020](../../docs/adr/0020-real-ext-fake-network-and-pointer-reclaim.md)），
+  真实音频 / 网络能力仍未实现、宿主对话框 / 菜单等 UI 槽（69–77 为占位）、
   `mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
   `_mr_c_internal_table` 的 Lua C API 函数项仍待补。
+  字符串 / 文件指针区按 guest `mr_free` 回收并与 guest 堆同上限，避免长流程中误报
+  `guest 字符串指针区超出上限`。
   `pnpm e2e:real --press 112 --post-frames 360` 可验证 PvZ 从软键确认到主菜单的真实脏帧
   输出；无 `glyphProvider` 的 Node 环境在没有包内 `system/gb16.uc2` 时仍不显示文字；
 - `pnpm lua:mrp <file.mrp>` 仍使用模拟 `.ext` 桥运行 Lua / 固件层（需先 `pnpm build`）。

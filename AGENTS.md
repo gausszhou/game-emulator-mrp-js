@@ -33,6 +33,9 @@
   - [ADR-0016](docs/adr/0016-startup-budget-and-real-ext-slot-table.md)：启动预算 / 帧预算分离、真实扩展槽表补齐与多真实样本加载验证
   - [ADR-0017](docs/adr/0017-feature-phone-os-mode.md)：Web 宿主仿功能机 OS 模式：桌面、应用列表、软键菜单与输入路由
   - [ADR-0018](docs/adr/0018-feature-phone-mode-default.md)：功能机系统模式默认开启、直接模式切换与真实样本加载验收
+  - [ADR-0019](docs/adr/0019-online-app-store.md)：功能机系统模式在线应用商店：预置目录与在线安装流程
+  - [ADR-0020](docs/adr/0020-real-ext-fake-network-and-pointer-reclaim.md)：真实扩展网络槽假装成功与字符串指针区回收
+  - [ADR-0021](docs/adr/0021-feature-phone-home-toolbar-settings.md)：功能机主页、工具栏顺序与设置面板完善
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界
