@@ -49,6 +49,12 @@ import {
   type OsMenuActionId,
 } from "./os/shell.ts";
 import {
+  readUiMode,
+  uiModeLabel,
+  writeUiMode,
+  type UiModeStorage,
+} from "./os/mode.ts";
+import {
   WorkerEmulatorClient,
   type ClientCallbacks,
   type EmulatorClient,
@@ -95,26 +101,17 @@ const screenOn = ref(true);
 const pressedCodes = ref<ReadonlySet<number>>(new Set<number>());
 const hostVolume = ref(1);
 const showVConsole = ref(new URLSearchParams(window.location.search).has("vconsole"));
-const OS_MODE_STORAGE_KEY = "mrp:os-mode";
 
-function readStoredFlag(key: string): boolean {
+function osModeStorage(): UiModeStorage | undefined {
   try {
-    return localStorage.getItem(key) === "1";
+    return window.localStorage;
   } catch {
-    // 隐私模式等场景下 localStorage 可能不可读；保持默认值。
-    return false;
+    return undefined;
   }
 }
 
-function writeStoredFlag(key: string, enabled: boolean): void {
-  try {
-    localStorage.setItem(key, enabled ? "1" : "0");
-  } catch {
-    // 隐私模式等场景下 localStorage 可能不可写；本次会话内仍生效。
-  }
-}
-
-const osEnabled = ref(readStoredFlag(OS_MODE_STORAGE_KEY));
+// 默认使用功能机系统模式；只有显式保存过 direct 才进入直接模式。
+const osEnabled = ref(readUiMode(osModeStorage()) === "os");
 const osView = ref<"home" | "app">("home");
 const osMenuOpen = ref(false);
 const osSelected = ref(0);
@@ -142,7 +139,7 @@ watch(
 watch(
   osEnabled,
   (enabled) => {
-    writeStoredFlag(OS_MODE_STORAGE_KEY, enabled);
+    writeUiMode(osModeStorage(), enabled ? "os" : "direct");
   },
   { immediate: true },
 );
@@ -628,10 +625,12 @@ function setOsMode(enabled: boolean): void {
     if (client !== null && (status.value === "running" || status.value === "paused")) {
       client.stop();
     }
-    notice.value = "OS 模式：已回到桌面";
+    notice.value = "功能机系统模式：已回到桌面";
     void refreshLibrary();
   } else {
-    notice.value = "已退出 OS 模式";
+    notice.value = "已切换到直接模式";
+    // 从桌面切到直接模式时，如果没有正在运行的应用，按直接模式惯例自动加载内置示例。
+    if (osView.value === "home") void loadBundledDemo(true);
   }
 }
 
@@ -639,11 +638,7 @@ function toggleOsMode(): void {
   setOsMode(!osEnabled.value);
 }
 
-function onOsModeToggle(event: Event): void {
-  setOsMode((event.target as HTMLInputElement).checked);
-}
-
-/** OS 模式下进入应用画面；桌面层隐藏，按键照常送往 Guest。 */
+/** 功能机系统模式下进入应用画面；桌面层隐藏，按键照常送往 Guest。 */
 function enterOsAppView(): void {
   if (!osEnabled.value) return;
   osMenuOpen.value = false;
@@ -1114,7 +1109,7 @@ onMounted(async () => {
   window.addEventListener("pointercancel", onGlobalPointerEnd);
   updateLayoutAndRedraw();
   rafHandle = requestAnimationFrame(loop);
-  // OS 模式下进入仿功能机桌面，由桌面启动应用；单应用模式保持原来的自动加载示例。
+  // 功能机系统模式默认进入桌面，由桌面启动应用；直接模式自动加载内置示例。
   if (!osHomeActive.value) await loadBundledDemo(true);
 });
 
@@ -1166,6 +1161,7 @@ onBeforeUnmount(() => {
       <span>{{ screenWidth }}×{{ screenHeight }}</span>
       <span data-testid="backend">样本库：{{ backendLabel }}</span>
       <span v-if="loadedName" data-testid="loaded-name">{{ loadedName }}</span>
+      <span data-testid="ui-mode">{{ uiModeLabel(osEnabled ? "os" : "direct") }}</span>
       <span data-testid="audio-status">{{ audioStatsText }}</span>
       <span v-if="!online" data-testid="offline">离线</span>
     </div>
@@ -1180,8 +1176,8 @@ onBeforeUnmount(() => {
               :class="{ 'tool-btn--active': osEnabled }"
               :aria-pressed="osEnabled"
               data-testid="toggle-os-mode"
-              :aria-label="osEnabled ? '退出 OS 模式' : '进入 OS 模式'"
-              :title="osEnabled ? '退出 OS 模式' : '进入 OS 模式（仿功能机桌面）'"
+              :aria-label="osEnabled ? '切换到直接模式' : '切换到功能机系统模式'"
+              :title="osEnabled ? '切换到直接模式' : '切换到功能机系统模式'"
               @click="toggleOsMode"
             >
               <ToolIcon name="os" />
@@ -1737,15 +1733,28 @@ onBeforeUnmount(() => {
               />
               启用宿主音频输出
             </label>
-            <label class="check">
-              <input
-                :checked="osEnabled"
-                type="checkbox"
-                data-testid="os-mode"
-                @change="onOsModeToggle"
-              />
-              OS 模式（仿功能机桌面）
-            </label>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <h3>运行模式</h3>
+          <div class="settings-switch-row">
+            <div>
+              <strong>功能机系统模式</strong>
+              <p>默认开启：进入仿功能机桌面，从应用列表启动游戏。关闭后进入直接模式，自动加载内置示例。</p>
+            </div>
+            <button
+              type="button"
+              class="switch"
+              :class="{ 'switch--on': osEnabled }"
+              role="switch"
+              :aria-checked="osEnabled"
+              aria-label="功能机系统模式"
+              data-testid="os-mode"
+              @click="toggleOsMode"
+            >
+              <span class="switch__thumb" aria-hidden="true"></span>
+            </button>
           </div>
         </section>
 
@@ -1785,7 +1794,7 @@ onBeforeUnmount(() => {
             Ctrl+Shift+S 截图，Ctrl+= / Ctrl+- 缩放。拖放 .mrp 可导入样本库。
           </p>
           <p class="hint">
-            OS 模式：桌面用方向键选择、OK / 左软键打开、右软键打开选项菜单；
+            功能机系统模式：桌面用方向键选择、OK / 左软键打开、右软键打开选项菜单；
             应用运行时用工具栏主页按钮返回桌面。
           </p>
         </section>
