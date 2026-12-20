@@ -151,6 +151,40 @@ describe("InputQueue 与键盘绑定", () => {
     handle.detach();
   });
 
+  it("宿主拦截回调可以消费按键且仍阻止浏览器默认行为", () => {
+    const queue = new InputQueue();
+    const target = new FakeKeyTarget();
+    const prevented: string[] = [];
+    const intercepted: string[] = [];
+    const handle = attachKeyboardInput(target, queue, {
+      preventDefault: true,
+      interceptKey: (kind, code) => {
+        intercepted.push(`${kind}:${code}`);
+        // OS 桌面只消费方向键 / 确认键，其余键照常进入 Guest 队列。
+        return code === MRP_KEY.DOWN || code === MRP_KEY.ENTER;
+      },
+    });
+    target.dispatch("keydown", {
+      code: "ArrowDown",
+      preventDefault: () => prevented.push("down"),
+    });
+    target.dispatch("keydown", { code: "ArrowDown", repeat: true });
+    target.dispatch("keyup", {
+      code: "ArrowDown",
+      preventDefault: () => prevented.push("up"),
+    });
+    target.dispatch("keydown", { code: "ArrowUp" });
+    expect(queue.poll()).toEqual([{ kind: "keydown", code: 38 }]);
+    expect(prevented).toEqual(["down", "up"]);
+    expect(intercepted).toEqual([
+      "keydown:40",
+      "keydown:40",
+      "keyup:40",
+      "keydown:38",
+    ]);
+    handle.detach();
+  });
+
   it("isEditableKeyboardTarget 识别表单控件、contenteditable 与 vConsole", () => {
     expect(isEditableKeyboardTarget(null)).toBe(false);
     expect(isEditableKeyboardTarget(undefined)).toBe(false);

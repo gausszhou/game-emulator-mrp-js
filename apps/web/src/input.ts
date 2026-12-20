@@ -288,6 +288,15 @@ export interface KeyboardInputOptions {
   readonly preventDefault?: boolean;
   /** 是否响应带修饰键的事件（Ctrl/Meta/Alt），默认 false。 */
   readonly allowModifiers?: boolean;
+  /**
+   * 宿主优先拦截回调：返回 true 表示该按键已被宿主（如 OS 模式桌面）消费，
+   * 不再写入 Guest 输入队列。keydown / keyup 都会经过该回调。
+   */
+  readonly interceptKey?: (
+    kind: "keydown" | "keyup",
+    code: number,
+    event: KeyboardEventLike,
+  ) => boolean;
 }
 
 export interface KeyboardInputHandle {
@@ -305,14 +314,20 @@ export function attachKeyboardInput(
   let keymap = options.keymap ?? "default";
   const preventDefault = options.preventDefault !== false;
   const allowModifiers = options.allowModifiers === true;
+  const interceptKey = options.interceptKey;
   const onKeyDown = (event: KeyboardEventLike): void => {
     // 输入文字（设置表单、vConsole 命令框）时不能把按键拦截成 Guest 输入。
     if (isEditableKeyboardTarget(event.target)) return;
-    if (event.repeat === true) return;
     if (!allowModifiers && hasModifier(event)) return;
     const code = keyCodeFromKeyboardEvent(event, keymap);
     if (code === undefined) return;
     if (preventDefault) event.preventDefault?.();
+    if (event.repeat === true) {
+      // 自动重复的 keydown 只交给宿主拦截（如 OS 桌面长按导航），不重复写入 Guest 队列。
+      interceptKey?.("keydown", code, event);
+      return;
+    }
+    if (interceptKey?.("keydown", code, event) === true) return;
     queue.push({ kind: "keydown", code });
   };
   const onKeyUp = (event: KeyboardEventLike): void => {
@@ -320,6 +335,7 @@ export function attachKeyboardInput(
     const code = keyCodeFromKeyboardEvent(event, keymap);
     if (code === undefined) return;
     if (preventDefault) event.preventDefault?.();
+    if (interceptKey?.("keyup", code, event) === true) return;
     queue.push({ kind: "keyup", code });
   };
   target.addEventListener("keydown", onKeyDown);
