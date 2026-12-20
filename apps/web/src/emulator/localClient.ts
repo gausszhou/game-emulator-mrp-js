@@ -143,13 +143,16 @@ export class LocalEmulatorClient implements EmulatorClient {
 
   start(): void {
     const session = this.#session;
-    if (session === undefined) return this.#emitError("尚未加载 MRP 样本");
+    if (session === undefined) {
+      this.#emitError(new Error("尚未加载 MRP 样本"));
+      return;
+    }
     try {
       session.start();
       this.#emitSnapshot(session);
       this.#callbacks.onState?.(stateInfoOf(session));
     } catch (error) {
-      this.#emitError(errorMessage(error));
+      this.#emitError(error);
     }
   }
 
@@ -178,7 +181,7 @@ export class LocalEmulatorClient implements EmulatorClient {
         this.#callbacks.onState?.(stateInfoOf(session));
       }
     } catch (error) {
-      this.#emitError(errorMessage(error));
+      this.#emitError(error);
     }
   }
 
@@ -188,7 +191,7 @@ export class LocalEmulatorClient implements EmulatorClient {
     try {
       session.enqueueInput(...events);
     } catch (error) {
-      this.#emitError(errorMessage(error));
+      this.#emitError(error);
     }
   }
 
@@ -212,12 +215,15 @@ export class LocalEmulatorClient implements EmulatorClient {
 
   #command(action: (session: MrpSession) => void): void {
     const session = this.#session;
-    if (session === undefined) return this.#emitError("尚未加载 MRP 样本");
+    if (session === undefined) {
+      this.#emitError(new Error("尚未加载 MRP 样本"));
+      return;
+    }
     try {
       action(session);
       this.#callbacks.onState?.(stateInfoOf(session));
     } catch (error) {
-      this.#emitError(errorMessage(error));
+      this.#emitError(error);
     }
   }
 
@@ -240,11 +246,14 @@ export class LocalEmulatorClient implements EmulatorClient {
     this.#callbacks.onFrame?.(info);
   }
 
-  #emitError(message: string): void {
-    this.#callbacks.onError?.(message);
+  /** 上报错误；未提供 onError 时直接抛出，避免静默吞掉异常。 */
+  #emitError(error: unknown): void {
+    const normalized =
+      error instanceof Error ? error : new Error(String(error));
+    if (this.#callbacks.onError !== undefined) {
+      this.#callbacks.onError(normalized.message, normalized);
+      return;
+    }
+    throw normalized;
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

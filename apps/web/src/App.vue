@@ -139,6 +139,10 @@ const HOST_VOLUME_STEPS = [0, 0.2, 0.4, 0.6, 0.8, 1] as const;
 const KEY_REPEAT_DELAY_MS = 420;
 const KEY_REPEAT_INTERVAL_MS = 90;
 
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 interface PhoneNumericKey {
   readonly id: string;
   readonly label: string;
@@ -258,7 +262,7 @@ async function createEmulatorClient(): Promise<EmulatorClient> {
       return new WorkerEmulatorClient(worker as unknown as WorkerLike, callbacks);
     }
   } catch (error) {
-    console.warn("无法创建模拟器 Worker，回退到本地会话：", error);
+    console.error("无法创建模拟器 Worker，回退到本地会话：", error);
   }
   // 本地回退会带入整个模拟器与 Unicorn Wasm，仅在没有 Worker 时按需加载。
   const { LocalEmulatorClient } = await import("./emulator/localClient.ts");
@@ -280,8 +284,7 @@ function handleFrame(info: FrameInfo): void {
   }
   if (status.value !== info.state) status.value = info.state;
   if (info.fault !== undefined) {
-    fault.value = info.fault;
-    void refreshDiagnostics();
+    reportFault(info.fault);
   } else if (info.state === "running" || info.state === "ready") {
     fault.value = undefined;
   }
@@ -290,8 +293,7 @@ function handleFrame(info: FrameInfo): void {
 function handleState(info: StateInfo): void {
   status.value = info.state;
   if (info.fault !== undefined) {
-    fault.value = info.fault;
-    void refreshDiagnostics();
+    reportFault(info.fault);
   } else if (info.state !== "faulted") {
     fault.value = undefined;
   }
@@ -303,7 +305,22 @@ function handleState(info: StateInfo): void {
   }
 }
 
-function handleClientError(message: string): void {
+function reportFault(next: SessionFault): void {
+  const previous = fault.value;
+  fault.value = next;
+  if (
+    previous === undefined ||
+    previous.pc !== next.pc ||
+    previous.codeName !== next.codeName ||
+    previous.message !== next.message
+  ) {
+    console.error("模拟器运行故障：", next);
+  }
+  void refreshDiagnostics();
+}
+
+function handleClientError(message: string, error?: unknown): void {
+  console.error("模拟器错误：", error ?? message);
   errorMessage.value = message;
 }
 
@@ -362,7 +379,11 @@ async function loadBytes(
   name: string,
   options: LoadOptions = {},
 ): Promise<void> {
-  if (client === null) return;
+  if (client === null) {
+    const error = new Error("模拟器客户端尚未初始化，无法加载 MRP 样本");
+    errorMessage.value = `加载失败：${error.message}`;
+    throw error;
+  }
   busy.value = true;
   errorMessage.value = null;
   fault.value = undefined;
@@ -388,15 +409,16 @@ async function loadBytes(
     lastTickAt = undefined;
     hasLoaded.value = true;
     if (result.fault !== undefined) {
-      fault.value = result.fault;
-      void refreshDiagnostics();
+      reportFault(result.fault);
     }
     attachPointer(result.width, result.height);
     updateLayoutAndRedraw();
   } catch (error) {
     hasLoaded.value = false;
     status.value = "empty";
-    errorMessage.value = `加载失败：${error instanceof Error ? error.message : String(error)}`;
+    console.error(`加载 ${name} 失败：`, error);
+    errorMessage.value = `加载失败：${describeError(error)}`;
+    throw error instanceof Error ? error : new Error(describeError(error));
   } finally {
     busy.value = false;
   }
@@ -417,7 +439,8 @@ async function loadBundledDemo(autoStart = false): Promise<void> {
     if (autoStart && status.value === "ready") handleStart();
   } catch (error) {
     busy.value = false;
-    errorMessage.value = `无法加载内置示例：${error instanceof Error ? error.message : String(error)}`;
+    console.error("加载内置示例失败：", error);
+    errorMessage.value = `无法加载内置示例：${describeError(error)}`;
   }
 }
 
@@ -449,7 +472,12 @@ async function handleReset(): Promise<void> {
   detachPointer();
   lastPixels.value = null;
   updateLayoutAndRedraw();
-  await loadBytes(bytes, name);
+  try {
+    await loadBytes(bytes, name);
+  } catch {
+    // 错误已由 loadBytes 弹出并显示在错误横幅中。
+    return;
+  }
   if (status.value === "ready") handleStart();
 }
 
@@ -465,7 +493,8 @@ function handleScreenshot(): void {
     anchor.remove();
     notice.value = "截图已导出为 PNG";
   } catch (error) {
-    errorMessage.value = `截图失败：${error instanceof Error ? error.message : String(error)}`;
+    console.error("截图失败：", error);
+    errorMessage.value = `截图失败：${describeError(error)}`;
   }
 }
 
@@ -475,7 +504,8 @@ async function refreshLibrary(): Promise<void> {
     library.value = await store.list();
     libraryBackend.value = store.backend;
   } catch (error) {
-    errorMessage.value = `读取样本库失败：${error instanceof Error ? error.message : String(error)}`;
+    console.error("读取样本库失败：", error);
+    errorMessage.value = `读取样本库失败：${describeError(error)}`;
   }
 }
 
@@ -489,7 +519,8 @@ async function loadLibrarySample(sample: SampleSummary): Promise<void> {
     }
     await loadBytes(bytes, sample.name);
   } catch (error) {
-    errorMessage.value = `加载样本失败：${error instanceof Error ? error.message : String(error)}`;
+    console.error(`加载样本 ${sample.name} 失败：`, error);
+    errorMessage.value = `加载样本失败：${describeError(error)}`;
   }
 }
 
@@ -500,7 +531,8 @@ async function deleteLibrarySample(sample: SampleSummary): Promise<void> {
     await refreshLibrary();
     notice.value = `已删除样本：${sample.name}`;
   } catch (error) {
-    errorMessage.value = `删除样本失败：${error instanceof Error ? error.message : String(error)}`;
+    console.error(`删除样本 ${sample.name} 失败：`, error);
+    errorMessage.value = `删除样本失败：${describeError(error)}`;
   }
 }
 
@@ -517,7 +549,8 @@ async function importFiles(files: readonly File[]): Promise<void> {
         await loadBytes(bytes, file.name);
       }
     } catch (error) {
-      errorMessage.value = `导入 ${file.name} 失败：${error instanceof Error ? error.message : String(error)}`;
+      console.error(`导入 ${file.name} 失败：`, error);
+      errorMessage.value = `导入 ${file.name} 失败：${describeError(error)}`;
     }
   }
 }
@@ -556,7 +589,8 @@ async function refreshDiagnostics(): Promise<void> {
     diagnosticsText.value = formatDiagnosticsReport(diagnostics);
     diagnosticsError.value = null;
   } catch (error) {
-    diagnosticsError.value = `读取诊断失败：${error instanceof Error ? error.message : String(error)}`;
+    console.error("读取诊断失败：", error);
+    diagnosticsError.value = `读取诊断失败：${describeError(error)}`;
   }
 }
 
@@ -830,7 +864,14 @@ onMounted(async () => {
   audioSink.setEnabled(audioEnabled.value);
   applyAudioVolume();
   audioStatsTimer = window.setInterval(refreshAudioStats, 500);
-  const createdClient = await createEmulatorClient();
+  let createdClient: EmulatorClient;
+  try {
+    createdClient = await createEmulatorClient();
+  } catch (error) {
+    console.error("初始化模拟器失败：", error);
+    errorMessage.value = `初始化模拟器失败：${describeError(error)}`;
+    return;
+  }
   if (disposed) {
     createdClient.dispose();
     return;
@@ -840,7 +881,8 @@ onMounted(async () => {
     store = await openSampleLibrary();
     await refreshLibrary();
   } catch (error) {
-    errorMessage.value = `初始化样本库失败：${error instanceof Error ? error.message : String(error)}`;
+    console.error("初始化样本库失败：", error);
+    errorMessage.value = `初始化样本库失败：${describeError(error)}`;
   }
   window.addEventListener("resize", updateLayoutAndRedraw);
   window.addEventListener("keydown", onHostShortcut);

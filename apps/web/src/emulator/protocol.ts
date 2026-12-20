@@ -108,6 +108,8 @@ export type EmulatorResponse =
       readonly type: "error";
       readonly message: string;
       readonly requestId?: number;
+      /** Worker 侧原始异常的 stack（若存在），供主线程日志保留排查线索。 */
+      readonly stack?: string;
     };
 
 export type EmulatorCommandType = EmulatorCommand["type"];

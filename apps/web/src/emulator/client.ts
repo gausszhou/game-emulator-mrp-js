@@ -31,7 +31,7 @@ import type {
 export interface ClientCallbacks {
   readonly onFrame?: (frame: FrameInfo) => void;
   readonly onState?: (state: StateInfo) => void;
-  readonly onError?: (message: string) => void;
+  readonly onError?: (message: string, error?: unknown) => void;
   readonly onAudio?: (samples: Int16Array, format: AudioFormat) => void;
   readonly onAudioStop?: () => void;
   readonly onAudioVolume?: (volume: number) => void;
@@ -58,15 +58,35 @@ export interface EmulatorClient {
   dispose(): void;
 }
 
+export interface WorkerErrorEventLike {
+  readonly message?: string;
+  readonly filename?: string;
+  readonly lineno?: number;
+  readonly colno?: number;
+  readonly error?: unknown;
+}
+
 export interface WorkerLike {
   postMessage(message: unknown, transfer?: Transferable[]): void;
   onmessage: ((event: { data: unknown }) => void) | null;
+  onerror?: ((event: WorkerErrorEventLike) => void) | null;
+  onmessageerror?: ((event: { data?: unknown }) => void) | null;
   terminate?(): void;
 }
 
 interface PendingRequest<T> {
   resolve: (value: T) => void;
   reject: (reason: Error) => void;
+}
+
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorWithStack(message: string, stack?: string): Error {
+  const error = new Error(message);
+  if (stack !== undefined) error.stack = stack;
+  return error;
 }
 
 /** 通过 Worker（`SessionWorkerHost` 另一端）驱动模拟器的客户端。 */
@@ -92,6 +112,27 @@ export class WorkerEmulatorClient implements EmulatorClient {
     worker.onmessage = (event) => {
       this.#handleMessage(event.data as EmulatorResponse);
     };
+    worker.onerror = (event) => {
+      if (this.#disposed) return;
+      const original = event.error instanceof Error ? event.error : undefined;
+      const detail = original?.message || event.message || "未知错误";
+      const location =
+        event.filename !== undefined
+          ? `（${event.filename}:${event.lineno ?? 0}:${event.colno ?? 0}）`
+          : "";
+      const error = errorWithStack(
+        `模拟器 Worker 运行时错误：${detail}${location}`,
+        original?.stack,
+      );
+      if (original !== undefined && original.cause !== undefined) {
+        error.cause = original.cause;
+      }
+      this.#fail(error);
+    };
+    worker.onmessageerror = () => {
+      if (this.#disposed) return;
+      this.#fail(new Error("模拟器 Worker 消息反序列化失败（messageerror）"));
+    };
   }
 
   get tickInFlight(): boolean {
@@ -111,32 +152,37 @@ export class WorkerEmulatorClient implements EmulatorClient {
     const copy = new Uint8Array(bytes);
     return new Promise<LoadResult>((resolve, reject) => {
       this.#pendingLoad = { requestId, resolve, reject };
-      this.#post(
-        {
-          type: "load",
-          requestId,
-          bytes: copy.buffer,
-          ...(Object.keys(options).length > 0 ? { options } : {}),
-        },
-        [copy.buffer],
-      );
+      try {
+        this.#post(
+          {
+            type: "load",
+            requestId,
+            bytes: copy.buffer,
+            ...(Object.keys(options).length > 0 ? { options } : {}),
+          },
+          [copy.buffer],
+        );
+      } catch (error) {
+        this.#pendingLoad = undefined;
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
     });
   }
 
   start(): void {
-    this.#post({ type: "start" });
+    this.#postCommand({ type: "start" });
   }
 
   pause(): void {
-    this.#post({ type: "pause" });
+    this.#postCommand({ type: "pause" });
   }
 
   resume(): void {
-    this.#post({ type: "resume" });
+    this.#postCommand({ type: "resume" });
   }
 
   stop(): void {
-    this.#post({ type: "stop" });
+    this.#postCommand({ type: "stop" });
   }
 
   tick(timestamp: number): void {
@@ -148,17 +194,22 @@ export class WorkerEmulatorClient implements EmulatorClient {
       return;
     }
     this.#tickInFlight = true;
-    this.#post({ type: "step", timestamp });
+    try {
+      this.#post({ type: "step", timestamp });
+    } catch (error) {
+      this.#tickInFlight = false;
+      this.#reportError(error);
+    }
   }
 
   enqueueInput(events: readonly InputEvent[]): void {
     if (this.#disposed || events.length === 0) return;
-    this.#post({ type: "input", events: [...events] });
+    this.#postCommand({ type: "input", events: [...events] });
   }
 
   setAudioEnabled(enabled: boolean): void {
     if (this.#disposed) return;
-    this.#post({ type: "audio-enabled", enabled });
+    this.#postCommand({ type: "audio-enabled", enabled });
   }
 
   diagnostics(): Promise<SessionDiagnostics> {
@@ -166,7 +217,12 @@ export class WorkerEmulatorClient implements EmulatorClient {
     const requestId = this.#nextRequestId++;
     return new Promise<SessionDiagnostics>((resolve, reject) => {
       this.#pendingDiagnostics.set(requestId, { resolve, reject });
-      this.#post({ type: "diagnostics", requestId });
+      try {
+        this.#post({ type: "diagnostics", requestId });
+      } catch (error) {
+        this.#pendingDiagnostics.delete(requestId);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
     });
   }
 
@@ -185,12 +241,45 @@ export class WorkerEmulatorClient implements EmulatorClient {
     this.#pendingLoad?.reject(new Error("客户端已释放"));
     this.#pendingLoad = undefined;
     this.#worker.onmessage = null;
+    this.#worker.onerror = null;
+    this.#worker.onmessageerror = null;
     this.#worker.terminate?.();
   }
 
   #post(message: EmulatorCommand, transfer?: Transferable[]): void {
     if (this.#disposed) return;
     this.#worker.postMessage(message, transfer);
+  }
+
+  #postCommand(message: EmulatorCommand): void {
+    try {
+      this.#post(message);
+    } catch (error) {
+      this.#reportError(error);
+    }
+  }
+
+  /** Worker 侧未捕获异常 / 通信失败：拒绝挂起请求并上报给宿主。 */
+  #fail(error: Error): void {
+    this.#tickInFlight = false;
+    const pendingLoad = this.#pendingLoad;
+    this.#pendingLoad = undefined;
+    pendingLoad?.reject(error);
+    for (const [requestId, pending] of this.#pendingDiagnostics) {
+      this.#pendingDiagnostics.delete(requestId);
+      pending.reject(error);
+    }
+    this.#reportError(error);
+  }
+
+  #reportError(error: unknown): void {
+    const normalized =
+      error instanceof Error ? error : new Error(errorMessageOf(error));
+    if (this.#callbacks.onError !== undefined) {
+      this.#callbacks.onError(normalized.message, normalized);
+      return;
+    }
+    throw normalized;
   }
 
   #handleMessage(message: EmulatorResponse): void {
@@ -265,21 +354,22 @@ export class WorkerEmulatorClient implements EmulatorClient {
       }
       case "error": {
         this.#tickInFlight = false;
+        const error = errorWithStack(message.message, message.stack);
         if (message.requestId !== undefined) {
           const pendingLoad = this.#pendingLoad;
           if (pendingLoad !== undefined && pendingLoad.requestId === message.requestId) {
             this.#pendingLoad = undefined;
-            pendingLoad.reject(new Error(message.message));
+            pendingLoad.reject(error);
             return;
           }
           const pendingDiagnostics = this.#pendingDiagnostics.get(message.requestId);
           if (pendingDiagnostics !== undefined) {
             this.#pendingDiagnostics.delete(message.requestId);
-            pendingDiagnostics.reject(new Error(message.message));
+            pendingDiagnostics.reject(error);
             return;
           }
         }
-        this.#callbacks.onError?.(message.message);
+        this.#reportError(error);
         return;
       }
     }

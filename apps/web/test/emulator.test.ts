@@ -18,7 +18,11 @@ import type {
   StateInfo,
 } from "../src/emulator/protocol.ts";
 import { SessionWorkerHost } from "../src/emulator/sessionHost.ts";
-import { WorkerEmulatorClient, type WorkerLike } from "../src/emulator/client.ts";
+import {
+  WorkerEmulatorClient,
+  type WorkerErrorEventLike,
+  type WorkerLike,
+} from "../src/emulator/client.ts";
 import { LocalEmulatorClient } from "../src/emulator/localClient.ts";
 
 const demoPath = join(
@@ -125,6 +129,13 @@ describe("LocalEmulatorClient（本地直连会话）", () => {
     await expect(client.diagnostics()).rejects.toThrow(/尚未加载/);
     client.start();
     expect(errors).toContain("尚未加载 MRP 样本");
+    client.dispose();
+  });
+
+  it("未提供 onError 时直接抛出错误，不静默吞掉", () => {
+    const client = new LocalEmulatorClient();
+    expect(() => client.start()).toThrow(/尚未加载/);
+    expect(() => client.pause()).toThrow(/尚未加载/);
     client.dispose();
   });
 });
@@ -278,7 +289,12 @@ describe("SessionWorkerHost 协议", () => {
       options: {},
     });
     expect(received?.extGlyphProvider).toBe(glyphProvider);
-    expect(messages.at(-1)).toMatchObject({ type: "error", requestId: 9 });
+    expect(messages.at(-1)).toMatchObject({
+      type: "error",
+      requestId: 9,
+      message: "停止创建",
+      stack: expect.stringContaining("停止创建"),
+    });
   });
 });
 
@@ -397,6 +413,77 @@ describe("WorkerEmulatorClient 与 SessionWorkerHost 端到端", () => {
     });
     const client = new WorkerEmulatorClient(worker, {});
     await expect(client.load(new Uint8Array([1, 2, 3]))).rejects.toThrow();
+    client.dispose();
+  });
+
+  class FailingWorker implements WorkerLike {
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onerror: ((event: WorkerErrorEventLike) => void) | null = null;
+    onmessageerror: ((event: { data?: unknown }) => void) | null = null;
+    readonly posted: EmulatorCommand[] = [];
+    failPost = false;
+    terminated = false;
+    postMessage(message: unknown): void {
+      if (this.failPost) throw new Error("Worker postMessage 失败");
+      this.posted.push(message as EmulatorCommand);
+    }
+    terminate(): void {
+      this.terminated = true;
+    }
+  }
+
+  it("Worker 未捕获异常拒绝挂起的 load 并上报错误详情", async () => {
+    const worker = new FailingWorker();
+    const errors: Array<{ message: string; error?: unknown }> = [];
+    const client = new WorkerEmulatorClient(worker, {
+      onError: (message, error) => errors.push({ message, error }),
+    });
+    const loading = client.load(new Uint8Array([1, 2, 3]));
+    const original = new Error("未捕获的运行时异常");
+    worker.onerror?.({
+      message: "Uncaught 未捕获的运行时异常",
+      filename: "session.worker.js",
+      lineno: 12,
+      colno: 34,
+      error: original,
+    });
+    await expect(loading).rejects.toThrow(
+      /模拟器 Worker 运行时错误.*未捕获的运行时异常.*session\.worker\.js:12:34/,
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.message).toContain("session.worker.js:12:34");
+    expect(errors[0]!.error).toBeInstanceOf(Error);
+    client.dispose();
+    expect(worker.terminated).toBe(true);
+  });
+
+  it("Worker 运行时错误与 messageerror 上报到 onError", () => {
+    const worker = new FailingWorker();
+    const errors: string[] = [];
+    const client = new WorkerEmulatorClient(worker, {
+      onError: (message) => errors.push(message),
+    });
+    worker.onerror?.({ message: "worker crashed" });
+    worker.onmessageerror?.({});
+    expect(errors.some((message) => message.includes("worker crashed"))).toBe(
+      true,
+    );
+    expect(errors.some((message) => message.includes("messageerror"))).toBe(
+      true,
+    );
+    client.dispose();
+  });
+
+  it("postMessage 同步抛错时 load / diagnostics 拒绝而不悬挂", async () => {
+    const worker = new FailingWorker();
+    worker.failPost = true;
+    const client = new WorkerEmulatorClient(worker, {});
+    await expect(client.load(new Uint8Array([1]))).rejects.toThrow(
+      "Worker postMessage 失败",
+    );
+    await expect(client.diagnostics()).rejects.toThrow(
+      "Worker postMessage 失败",
+    );
     client.dispose();
   });
 });

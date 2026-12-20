@@ -196,9 +196,11 @@ export class SessionWorkerHost {
         }
       }
     } catch (error) {
+      const details = errorDetails(error);
       this.#postError(
-        error instanceof Error ? error.message : String(error),
+        details.message,
         "requestId" in command ? command.requestId : undefined,
+        details.stack,
       );
     }
   }
@@ -296,11 +298,29 @@ export class SessionWorkerHost {
     );
   }
 
-  #postError(message: string, requestId: number | undefined): void {
+  #postError(
+    message: string,
+    requestId: number | undefined,
+    stack?: string,
+  ): void {
     this.#post({
       type: "error",
       message,
       ...(requestId !== undefined ? { requestId } : {}),
+      ...(stack !== undefined ? { stack } : {}),
     });
   }
+}
+
+function errorDetails(error: unknown): {
+  readonly message: string;
+  readonly stack?: string;
+} {
+  if (error instanceof Error) {
+    return {
+      message: error.message || error.name,
+      ...(error.stack !== undefined ? { stack: error.stack } : {}),
+    };
+  }
+  return { message: String(error) };
 }
