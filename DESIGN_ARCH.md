@@ -174,9 +174,11 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - 帧驱动：`pal` 的 `FrameScheduler` 端口 + `apps/web/src/rafScheduler.ts` 的
   `requestAnimationFrame` 适配（无头缺省 `setTimeout` 兜底），`startDriving()` /
   `stopDriving()` 逐帧 `step()`；
-- 故障：主程序 / 回调死循环按 `frameInstructionBudget` 中断，访存异常与内部错误
-  统一转为 `SessionFault`（kind / codeName / pc / mode / 寄存器快照），会话进入
-  `faulted`；`diagnostics()` 提供最近 API 调用、堆泄漏、定时器 / Socket、寄存器快照与模块信息。
+- 故障：主程序初始化 / 真实扩展启动回调使用 `startupInstructionBudget`（默认
+  64,000,000），进入帧循环后的回调使用 `frameInstructionBudget`（默认 8,000,000）；
+  死循环按预算中断，访存异常、真实扩展预算耗尽与内部错误统一转为 `SessionFault`
+  （kind / codeName / pc / mode / 寄存器快照），会话进入 `faulted`；`diagnostics()`
+  提供最近 API 调用、堆泄漏、定时器 / Socket、寄存器快照与模块信息。
 
 **阶段 6 落地实现（宿主层）**（见 `apps/web/README.md` 与 [ADR-0007](./adr/0007-web-host-canvas-worker.md)）：
 
@@ -327,14 +329,22 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   同一个文件系统适配器：读优先 VFS、回退包内只读条目，写 / 删除走 VFS 并可经
   `SandboxStorage` 写穿持久化。PvZ 的 300 字节存档可写入 VFS，新会话可看到并读取
   存档槽位元数据；`apps/web` 尚未注入持久化 `SandboxStorage`，刷新页面仍会丢档；
-- 当前限制：真实音频 / 网络槽、`mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
+- **启动预算与真实槽表补齐**（[ADR-0016](./adr/0016-startup-budget-and-real-ext-slot-table.md)）：
+  `MrpSession` 拆分启动预算与帧预算，`LuaSessionBackend.start()` 在启动阶段使用
+  `startupInstructionBudget`（默认 64,000,000）并在帧循环恢复 `frameInstructionBudget`
+  （默认 8,000,000）；真实扩展预算耗尽归入 `budget` 故障。`RealExtRuntime` 按参考
+  固件更正 51–90 槽名并登记网络 / 菜单等占位槽（网络 81–90 返回 `MR_FAILED`），同时
+  以自造扩展测试锁定启动预算隔离与槽 82。四个本地真实样本（PvZ、反恐特警2、
+  超级魂斗罗、幻想三国）可创建会话、启动并步进帧；
+- 当前限制：真实音频 / 网络能力、宿主对话框 / 菜单等 UI 槽（69–77 目前为占位）、
+  `mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
   `_mr_c_internal_table` 的 Lua C API 函数项仍待补；Lua 模式仍保留一个空闲合成
   `AbiBridge` / `MrpRuntime` 作为真实显存的呈现镜像，每个会话仍有两个 Unicorn 实例；
   PvZ 的 `mrc_verifyMrpCertificate_V1 ... errorcode = 25` 与加载期的
   `Mem-S: WARNING:no memory,need[...]`（cfunction 内部 600 KiB 池）是已知但不阻塞主菜单的
   警告；`mr_plat(1106)` 仍按无副作用返回（PvZ 当前忽略其返回值）；阶段 8 最低“可交互画面”
-  验收已有可复现证据，存档写入与读取已有小范围验证，但完整玩法 / 读档流程 / 音频 / 网络尚待
-  验证。
+  验收已有可复现证据，四个真实样本均可加载运行，存档写入与读取已有小范围验证，但完整
+  玩法 / 读档流程 / 音频 / 网络尚待验证。
 
 ---
 

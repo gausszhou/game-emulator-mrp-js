@@ -92,6 +92,10 @@ pnpm demo:mrp            # 重新生成 public/samples/hello.mrp
 8. 默认加载不请求 vConsole；打开设置、切换「vConsole 调试面板」后才加载
    `vconsole.min-*.js` 并出现右下角入口，刷新后开关保持；再次关闭只隐藏面板与入口；
    在 vConsole 命令框输入 `1+1` 可正常得到数字，不会触发 Guest 按键或宿主快捷键。
+9. 真实样本加载（本地 `.tmp/roms/`，不提交）：经文件选择依次导入 PvZ、反恐特警2、
+   超级魂斗罗、幻想三国后切换为「已就绪」，按 `Ctrl/Meta+Enter` 进入「运行中」并
+   约 60 FPS 步进，Canvas 呈现真实像素；启动 / 早期帧使用核心默认预算
+   （8,000,000 帧 / 64,000,000 启动，见 ADR-0016）。
 
 Node 端对应测试：`apps/web/test/display.test.ts`、`input.test.ts`、`storage.test.ts`、
 `emulator.test.ts`、`networkDriver.test.ts`、`audioOutput.test.ts`、

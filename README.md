@@ -29,8 +29,11 @@
 > `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 存档写入与跨 VFS 读取已有小范围
 > 验证（[ADR-0015](./docs/adr/0015-real-ext-paths-and-vfs-saves.md)）。`pnpm e2e:real` 可启动
 > PvZ `start.mr`、显示真实画面并响应软键 / 指针输入；追加 `--press 112 --post-frames 360`
-> 可复现“提示确认 → 加载 → 主菜单”的交互与真实脏帧输出。音频 / 网络槽、内部表 Lua C API
-> 与证书校验等仍未补齐；阶段 8 保持部分完成，验收缺口见 [ROADMAP.md](./ROADMAP.md) 与
+> 可复现“提示确认 → 加载 → 主菜单”的交互与真实脏帧输出。启动预算拆分与真实 150 槽表
+> 补齐后，PvZ、反恐特警2、超级魂斗罗、幻想三国四个本地真实样本均可加载运行
+> （[ADR-0016](./docs/adr/0016-startup-budget-and-real-ext-slot-table.md)）；真实音频 /
+> 网络能力、宿主 UI 槽、内部表 Lua C API 与证书校验等仍未补齐；阶段 8 保持部分完成，
+> 验收缺口见 [ROADMAP.md](./ROADMAP.md) 与
 > [COMPATIBILITY.md](./COMPATIBILITY.md)。
 >
 > - 仅支持 Web 宿主，**不支持 iOS / Android 原生平台**，也不提供 SDL2 桌面前端（[ADR-0001](./docs/adr/0001-web-only-host.md)）

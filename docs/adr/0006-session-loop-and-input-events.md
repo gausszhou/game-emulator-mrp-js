@@ -1,5 +1,10 @@
 # 会话主循环、输入事件约定与故障报告
 
+> 注：§5 中 `frameInstructionBudget` 的默认值与启动阶段预算已由
+> [ADR-0016](./0016-startup-budget-and-real-ext-slot-table.md) 修订（默认
+> 8,000,000，并新增启动预算 `startupInstructionBudget`）；本节其余主循环、
+> 重入与故障约定保持有效。
+
 ## Status
 
 accepted

@@ -16,7 +16,8 @@ const session = await MrpSession.create({
   inputSource: domInputSource,      // pal InputSource，可选
   networkPoller: () => pollNetwork(), // 每帧网络轮询，可选
   scheduler: createRafScheduler(window), // 浏览器宿主注入 rAF
-  frameInstructionBudget: 1_000_000,
+  frameInstructionBudget: 8_000_000,
+  startupInstructionBudget: 64_000_000,
 });
 
 session.start();                    // 运行主程序初始化
@@ -40,7 +41,7 @@ ready ──start()──▶ running ──pause()──▶ paused
 | API | 说明 |
 |---|---|
 | `MrpSession.create(options)` | 装配桥接器 / 运行时 / 加载器；按主程序格式选择合成 ARM 路径或 Lua + 真实 `.ext` ABI 路径（后者执行 `start.mr`，真实扩展由 ABI 运行时加载）；返回 `ready` |
-| `start()` | 运行主程序初始化（受 `frameInstructionBudget` 限制）；`mr_exit` / `Exit` → `stopped`，异常 / 超预算 → `faulted`（记录 `fault`）；Lua 路径同时启动真实 `.ext` 定时器 |
+| `start()` | 运行主程序初始化（受 `startupInstructionBudget` 限制，默认 64,000,000）；`mr_exit` / `Exit` → `stopped`，异常 / 超预算 → `faulted`（记录 `fault`）；Lua 路径同时启动真实 `.ext` 定时器，进入帧循环后恢复 `frameInstructionBudget` |
 | `step(now?)` | 推进一帧（仅 `running`）；`now` 缺省取 `Clock.now()`；Lua 路径轮询 Lua 固件与真实扩展定时器，并在帧结果中给出 `firmwareTimerFired` / `extensionTimerFired` |
 | `pause()` / `resume()` | 暂停时记录时钟；恢复时把未触发定时器与上一帧时刻整体平移暂停时长 |
 | `startDriving(cb?)` / `stopDriving()` | 通过 `FrameScheduler` 逐帧 `step()`；故障 / 离开 `running` 时自动停止 |
@@ -132,11 +133,18 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
   `VirtualFileSystem`（读优先 VFS、回退只读包内条目，写 / 删除可经 `SandboxStorage`
   写穿），配置持久化存储即可跨会话保留存档（[ADR-0015](../../docs/adr/0015-real-ext-paths-and-vfs-saves.md)）；
   `pnpm e2e:real` 可启动 PvZ `start.mr` 并步进 120 帧；
+- 启动阶段使用独立预算 `startupInstructionBudget`（默认 64,000,000），进入帧循环后
+  恢复为 `frameInstructionBudget`（默认 8,000,000）；真实扩展预算耗尽同样报告为
+  `budget` 故障（[ADR-0016](../../docs/adr/0016-startup-budget-and-real-ext-slot-table.md)）。
+  真实 150 槽表已按参考固件更正 51–90 名称并登记网络 / 菜单等占位槽，`pnpm e2e:real`
+  可加载并运行四个本地真实样本（PvZ、反恐特警2、超级魂斗罗、幻想三国）；
 - 兼容注意：ram 文件解压缓冲区预留尾部 padding；仅 `$` ram 文件路径把返回指针写到
   `filelen+4`；真实 `mr_free` 对缓冲区内部指针的释放采取忽略策略。这些措施不影响
   合成 `AbiBridge`；详见 ADR-0013；
-- 真实 `.ext` 的绘制 / 输入已接入；真实音频 / 网络槽、`mr_transbitmapDraw` /
-  `mr_drawRegion`（槽 147 / 148）与 `_mr_c_internal_table` 的 Lua C API 函数项仍待补。
+- 真实 `.ext` 的绘制 / 输入已接入；真实音频 / 网络能力（81–90 目前返回
+  `MR_FAILED` 占位）、宿主对话框 / 菜单等 UI 槽（69–77 为占位）、
+  `mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
+  `_mr_c_internal_table` 的 Lua C API 函数项仍待补。
   `pnpm e2e:real --press 112 --post-frames 360` 可验证 PvZ 从软键确认到主菜单的真实脏帧
   输出；无 `glyphProvider` 的 Node 环境在没有包内 `system/gb16.uc2` 时仍不显示文字；
 - `pnpm lua:mrp <file.mrp>` 仍使用模拟 `.ext` 桥运行 Lua / 固件层（需先 `pnpm build`）。
@@ -158,8 +166,10 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
   `mr_malloc`、`mr_readFile`、`DrawRect` 等名称）并送入同一 `ApiTracer`，未登记槽按
   未知 API 统计；相关测试见 `realExt.test.ts` 与 `sessionLua.test.ts`。
 
-限额选项：`frameInstructionBudget`（默认 1,000,000，按基本块粒度保守中断，见
-ADR-0005）、`maxEventsPerFrame`（默认 256）、`diagnosticsLimit`（默认 50）。
+限额选项：`frameInstructionBudget`（默认 8,000,000，按基本块粒度保守中断，见
+ADR-0005 / ADR-0016）、`startupInstructionBudget`（默认 64,000,000，仅启动阶段，
+进入帧循环后恢复帧预算）、`maxEventsPerFrame`（默认 256）、`diagnosticsLimit`
+（默认 50）。
 真实 ABI 相关选项：`extGlyphProvider` 可按 Unicode 提供 8x16 / 16x16 的 1bpp 字形，
 用于包内没有 `system/gb16.uc2` 时绘制文字（Web Worker 用 `OffscreenCanvas` 注入）。
 
