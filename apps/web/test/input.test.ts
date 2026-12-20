@@ -12,12 +12,14 @@ import {
   attachKeyboardInput,
   createKeyPressEvents,
   InputQueue,
+  isEditableKeyboardTarget,
   KEYMAP_PROFILES,
   keyCodeFromKeyboardEvent,
   mapClientToScreen,
   MRP_KEY,
   VIRTUAL_KEYPAD,
   type KeyboardEventLike,
+  type KeyboardEventTargetLike,
   type KeyboardTargetLike,
   type PointerEventLike,
   type PointerTargetLike,
@@ -113,6 +115,57 @@ describe("InputQueue 与键盘绑定", () => {
     expect(target.count()).toBe(0);
     target.dispatch("keydown", { code: "ArrowDown" });
     expect(queue.size).toBe(0);
+  });
+
+  it("输入框与 vConsole 内部的按键不进入 Guest 队列，也不阻止默认行为", () => {
+    const queue = new InputQueue();
+    const target = new FakeKeyTarget();
+    const prevented: string[] = [];
+    const handle = attachKeyboardInput(target, queue);
+    const event = (code: string, node: KeyboardEventTargetLike): KeyboardEventLike => ({
+      code,
+      target: node,
+      preventDefault: () => prevented.push(code),
+    });
+    const textInput = { tagName: "INPUT" };
+    const textarea = { tagName: "TEXTAREA" };
+    const editable = { tagName: "DIV", isContentEditable: true };
+    const consoleChild = {
+      tagName: "SPAN",
+      closest: (selector: string) =>
+        selector.includes("#__vconsole") ? { id: "__vconsole" } : null,
+    };
+    const body = { tagName: "BODY", closest: () => null };
+
+    target.dispatch("keydown", event("Digit1", textInput));
+    target.dispatch("keydown", event("Digit2", textarea));
+    target.dispatch("keydown", event("Digit3", editable));
+    target.dispatch("keydown", event("Digit4", consoleChild));
+    target.dispatch("keyup", event("Digit1", textInput));
+    expect(queue.size).toBe(0);
+    expect(prevented).toEqual([]);
+
+    target.dispatch("keydown", event("Digit5", body));
+    expect(queue.poll()).toEqual([{ kind: "keydown", code: 53 }]);
+    expect(prevented).toEqual(["Digit5"]);
+    handle.detach();
+  });
+
+  it("isEditableKeyboardTarget 识别表单控件、contenteditable 与 vConsole", () => {
+    expect(isEditableKeyboardTarget(null)).toBe(false);
+    expect(isEditableKeyboardTarget(undefined)).toBe(false);
+    expect(isEditableKeyboardTarget({})).toBe(false);
+    expect(isEditableKeyboardTarget({ tagName: "input" })).toBe(true);
+    expect(isEditableKeyboardTarget({ tagName: "TEXTAREA" })).toBe(true);
+    expect(isEditableKeyboardTarget({ tagName: "SELECT" })).toBe(true);
+    expect(isEditableKeyboardTarget({ tagName: "DIV", isContentEditable: true })).toBe(true);
+    expect(isEditableKeyboardTarget({ tagName: "DIV", isContentEditable: false })).toBe(false);
+    expect(
+      isEditableKeyboardTarget({
+        tagName: "SPAN",
+        closest: (selector) => (selector.includes("#__vconsole") ? {} : null),
+      }),
+    ).toBe(true);
   });
 
   it("队列校验事件参数并支持 pushKey / pushPointer / clear", () => {

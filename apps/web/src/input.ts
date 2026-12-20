@@ -261,7 +261,14 @@ export interface KeyboardEventLike {
   readonly code?: string;
   readonly key?: string;
   readonly repeat?: boolean;
+  readonly target?: KeyboardEventTargetLike | null;
   preventDefault?(): void;
+}
+
+export interface KeyboardEventTargetLike {
+  readonly tagName?: string;
+  readonly isContentEditable?: boolean;
+  closest?(selector: string): unknown;
 }
 
 export interface KeyboardTargetLike {
@@ -299,6 +306,8 @@ export function attachKeyboardInput(
   const preventDefault = options.preventDefault !== false;
   const allowModifiers = options.allowModifiers === true;
   const onKeyDown = (event: KeyboardEventLike): void => {
+    // 输入文字（设置表单、vConsole 命令框）时不能把按键拦截成 Guest 输入。
+    if (isEditableKeyboardTarget(event.target)) return;
     if (event.repeat === true) return;
     if (!allowModifiers && hasModifier(event)) return;
     const code = keyCodeFromKeyboardEvent(event, keymap);
@@ -307,6 +316,7 @@ export function attachKeyboardInput(
     queue.push({ kind: "keydown", code });
   };
   const onKeyUp = (event: KeyboardEventLike): void => {
+    if (isEditableKeyboardTarget(event.target)) return;
     const code = keyCodeFromKeyboardEvent(event, keymap);
     if (code === undefined) return;
     if (preventDefault) event.preventDefault?.();
@@ -326,6 +336,36 @@ export function attachKeyboardInput(
       target.removeEventListener("keyup", onKeyUp);
     },
   };
+}
+
+const EDITABLE_KEYBOARD_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+/** 可编辑控件或 vConsole 内部的任意后代都算作“正在输入”。 */
+const EDITABLE_KEYBOARD_SELECTOR =
+  "input, textarea, select, [contenteditable], #__vconsole";
+
+/**
+ * 事件目标是否为正在输入的表单控件（含 contenteditable）或 vConsole 调试面板内部。
+ *
+ * 这些按键应当留给控件自身处理（输入文字、移动光标），不能拦截为 Guest 输入
+ * 或宿主快捷键。目标可能不是元素（window / document / ShadowRoot），此时返回 false。
+ */
+export function isEditableKeyboardTarget(
+  target: KeyboardEventTargetLike | null | undefined,
+): boolean {
+  if (typeof target !== "object" || target === null) return false;
+  if (target.isContentEditable === true) return true;
+  const tagName =
+    typeof target.tagName === "string" ? target.tagName.toUpperCase() : "";
+  if (EDITABLE_KEYBOARD_TAGS.has(tagName)) return true;
+  if (typeof target.closest === "function") {
+    try {
+      return target.closest(EDITABLE_KEYBOARD_SELECTOR) !== null;
+    } catch {
+      // 非 DOM 元素的自造目标可能没有实现 closest；按非可编辑处理。
+      return false;
+    }
+  }
+  return false;
 }
 
 function hasModifier(event: KeyboardEventLike): boolean {
