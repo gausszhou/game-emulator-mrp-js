@@ -6,15 +6,41 @@
  * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
  */
 
-import { defineConfig } from "vite";
+import { defineConfig, transformWithEsbuild, type Plugin } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { DEV_PORT, PAGES_BASE } from "./src/config.ts";
+
+/**
+ * 开发服务器把 Unicorn 的 vendored `.cjs` 工厂函数转换为 ESM。
+ *
+ * 生产构建由 Vite / Rollup 的 CommonJS 插件处理；开发服务器不会预构建
+ * workspace 链接包里的 `vendor/unicorn_arm.cjs`，浏览器会因缺少 default 导出
+ * 而白屏。这里在 serve 模式先用 esbuild 做一次 CJS → ESM 转换，保持 Node 与
+ * 浏览器共用同一份 vendor 产物。
+ */
+function unicornCommonJs(): Plugin {
+  return {
+    name: "mrp-unicorn-commonjs",
+    apply: "serve",
+    enforce: "pre",
+    async transform(code, id) {
+      const file = id.split("?")[0]!.replaceAll("\\", "/");
+      if (!file.endsWith("/packages/unicorn/vendor/unicorn_arm.cjs")) return null;
+      return transformWithEsbuild(code, file, {
+        loader: "js",
+        format: "esm",
+        target: "esnext",
+        sourcemap: true,
+      });
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => ({
   // GitHub Pages 的站点地址是 https://<user>.github.io/game-emulator-mrp-js/，
   // 用 `vite build --mode pages` 触发仓库前缀；本地开发仍走根路径。
   base: mode === "pages" ? PAGES_BASE : "/",
-  plugins: [vue()],
+  plugins: [vue(), unicornCommonJs()],
   server: {
     port: DEV_PORT,
   },
