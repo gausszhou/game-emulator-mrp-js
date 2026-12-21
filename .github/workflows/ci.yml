@@ -31,5 +31,6 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm e2e:node --skip-build
       # 同时校验 GitHub Pages 子路径构建（base=/game-emulator-mrp-js/）
       - run: pnpm build:pages

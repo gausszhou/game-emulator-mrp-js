@@ -23,6 +23,9 @@
     "bench:mrp": "node scripts/build-bench-mrp.mjs",
     "trace:mrp": "node scripts/trace-mrp.mjs",
     "profile:mrp": "node scripts/profile-mrp.mjs",
+    "e2e": "node tests/e2e/cli.mjs",
+    "e2e:node": "node tests/e2e/cli.mjs --group node",
+    "e2e:web": "node tests/e2e/cli.mjs --group web",
     "e2e:real": "node scripts/e2e-real.mjs",
     "build:pages": "pnpm --filter @gausszhou/mrp-web build:pages",
     "lua:mrp": "node scripts/run-lua-mrp.mjs"

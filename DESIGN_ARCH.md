@@ -433,6 +433,7 @@ packages/
 scripts/                  构建、验收、基准与检查脚本
 docs/                     架构设计、ADR（架构决策记录）
 tests/                    跨包集成测试
+tests/e2e/                端到端脚本（Node / Web 宿主 / 本地真实样本）
 ```
 
 依赖方向：

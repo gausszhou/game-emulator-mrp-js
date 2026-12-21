@@ -67,7 +67,7 @@ pal / unicorn ──▶ （零依赖）
 - ESM + TypeScript：内部相对导入必须带 `.ts` 后缀；类型导入用 `import type`（`verbatimModuleSyntax`）；不要留下未使用 import / 变量 / 参数（`noUnusedLocals` / `noUnusedParameters` 会失败）。
 - `tsconfig.base.json` 开启 `strict`、`erasableSyntaxOnly`；每个包区分 `tsconfig.json`（typecheck）与 `tsconfig.build.json`（构建）。
 - 源码与文档注释以中文为主；导出 API 清晰，尽量少用 `any`。
-- 测试用 Vitest（Node 环境），位于 `packages/*/test/**/*.test.ts` 与 `apps/*/test/**/*.test.ts`；修复缺陷补回归测试。
+- 测试用 Vitest（Node 环境），位于 `packages/*/test/**/*.test.ts` 与 `apps/*/test/**/*.test.ts`；跨包 / 浏览器端到端脚本位于 `tests/e2e/`（见其 README）；修复缺陷补回归测试。
 - 测试使用自造 ARM 程序 / 合成 `.mrp` 样本与 golden；真实商业 MRP 只放在 `.tmp/`（已 gitignore），不得提交，也不要让测试依赖本地真实样本。
 - 开发服务器端口固定为 `7859`（避开 `game-emulator-j2me-js` 使用的 1648）。
 
@@ -82,6 +82,9 @@ pnpm demo:mrp
 pnpm bench:mrp
 pnpm typecheck
 pnpm test
+pnpm e2e          # tests/e2e 端到端脚本（默认先构建）
+pnpm e2e:node     # 仅 Node 端到端（无需浏览器）
+pnpm e2e:web      # 仅 Web 宿主端到端（需要 Chrome）
 pnpm build
 pnpm build:pages
 pnpm trace:mrp tests/fixtures/bench.mrp --frames 5

@@ -135,6 +135,9 @@ pnpm install --frozen-lockfile
 pnpm dev          # 浏览器宿主开发服务器（端口 7859）
 pnpm typecheck    # 所有 workspace 包
 pnpm test         # Vitest（Node 环境）
+pnpm e2e          # tests/e2e 端到端脚本（构建后运行 Node / Web / 本地真实样本套件）
+pnpm e2e:node     # 只跑 Node 端到端套件（无需浏览器）
+pnpm e2e:web      # 只跑 Web 宿主端到端套件（需要 Chrome）
 pnpm build        # 各库产物 + Web 静态站点
 pnpm preview      # 预览构建产物
 pnpm vendor:check # 校验 vendored Unicorn Wasm 产物的 SHA-256（不联网）
