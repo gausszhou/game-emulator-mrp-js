@@ -13,7 +13,7 @@ export default defineConfig({
     include: [
       "packages/*/test/**/*.test.ts",
       "apps/*/test/**/*.test.ts",
-      "test/**/*.test.ts",
+      "tests/**/*.test.ts",
     ],
     environment: "node",
   },

@@ -138,11 +138,11 @@ pnpm test         # Vitest（Node 环境）
 pnpm build        # 各库产物 + Web 静态站点
 pnpm preview      # 预览构建产物
 pnpm vendor:check # 校验 vendored Unicorn Wasm 产物的 SHA-256（不联网）
-pnpm synthetic:mrp  # 生成合成样本 test/fixtures/synthetic.mrp
-pnpm inspect:mrp test/fixtures/synthetic.mrp [--json]  # 包结构诊断（需先 build）
+pnpm synthetic:mrp  # 生成合成样本 tests/fixtures/synthetic.mrp
+pnpm inspect:mrp tests/fixtures/synthetic.mrp [--json]  # 包结构诊断（需先 build）
 pnpm demo:mrp     # 生成浏览器演示样本 apps/web/public/samples/hello.mrp
-pnpm bench:mrp    # 生成性能基线合成样本 test/fixtures/bench.mrp
-pnpm trace:mrp test/fixtures/bench.mrp --frames 5 --json  # API 黑盒追踪（需先 build）
+pnpm bench:mrp    # 生成性能基线合成样本 tests/fixtures/bench.mrp
+pnpm trace:mrp tests/fixtures/bench.mrp --frames 5 --json  # API 黑盒追踪（需先 build）
 pnpm profile:mrp <file.mrp> [--frames N] [--json] # 性能基线（需先 build）
 pnpm lua:mrp <file.mrp> [--budget N]  # Lua 5.0 / 固件层运行 start.mr（模拟 .ext 桥，需先 build）
 pnpm e2e:real     # 本地真实样本（默认 .tmp/roms/植物大战僵尸.mrp）端到端检查（Lua + 真实 .ext ABI）

@@ -136,8 +136,8 @@ bridge.close();
 ### 脚本与工具
 
 ```bash
-pnpm synthetic:mrp              # 生成 test/fixtures/synthetic.mrp
-pnpm build && pnpm inspect:mrp test/fixtures/synthetic.mrp [--json]
+pnpm synthetic:mrp              # 生成 tests/fixtures/synthetic.mrp
+pnpm build && pnpm inspect:mrp tests/fixtures/synthetic.mrp [--json]
 ```
 
 ## 脚本

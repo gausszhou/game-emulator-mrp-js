@@ -88,7 +88,7 @@ accepted
 - `inspectMrp(bytes)` 只解析不执行，输出头部字段、条目列表与告警；
 - `scripts/inspect-mrp.mjs`（`pnpm inspect:mrp <file> [--json]`）读取已构建的 core 产物；
 - `scripts/build-synthetic-mrp.mjs`（`pnpm synthetic:mrp`）生成合成样本
-  `test/fixtures/synthetic.mrp`；测试内置 `mrpBuilder.ts` 构造更多合成变体。
+  `tests/fixtures/synthetic.mrp`；测试内置 `mrpBuilder.ts` 构造更多合成变体。
 
 ## 后果
 

@@ -173,6 +173,6 @@ THE SOFTWARE.
 ===============================================================================
 仓库内自有源码（.ts / .js / .mjs / .cjs / .vue / .css，包括测试、脚本与配置）
 均在文件头包含 GPLv2 声明块（“本文件是自由软件……GNU 通用公共许可证（第 2 版
-或你选择的任何更新版本）……”），由 test/licenseHeaders.test.ts 在 CI 中检查；
+或你选择的任何更新版本）……”），由 tests/licenseHeaders.test.ts 在 CI 中检查；
 第三方 vendor 产物（packages/unicorn/vendor/*）与构建产物（dist/）不在此列，
 其许可证见本文件第 1–6 节。

@@ -77,15 +77,15 @@ pal / unicorn ──▶ （零依赖）
 pnpm install --frozen-lockfile
 pnpm vendor:check
 pnpm synthetic:mrp
-pnpm inspect:mrp test/fixtures/synthetic.mrp
+pnpm inspect:mrp tests/fixtures/synthetic.mrp
 pnpm demo:mrp
 pnpm bench:mrp
 pnpm typecheck
 pnpm test
 pnpm build
 pnpm build:pages
-pnpm trace:mrp test/fixtures/bench.mrp --frames 5
-pnpm profile:mrp test/fixtures/bench.mrp --frames 200
+pnpm trace:mrp tests/fixtures/bench.mrp --frames 5
+pnpm profile:mrp tests/fixtures/bench.mrp --frames 200
 pnpm lua:mrp .tmp/roms/植物大战僵尸.mrp   # Lua 5.0 / 固件层运行 start.mr（模拟 .ext 桥）
 pnpm e2e:real     # 本地真实样本（.tmp/roms/，不提交）端到端检查（Lua + 真实 .ext ABI）
 pnpm e2e:real --frames 120 --press 112 --post-frames 360   # 追加软键输入与真实显存变化检查

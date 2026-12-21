@@ -162,7 +162,7 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
 - CLI：`pnpm trace:mrp <file.mrp> [--frames N] [--budget N] [--json]`（需先 `pnpm build`）；
 - `summarizeTimings(samples)` 提供最近秩百分位统计；`pnpm profile:mrp <file.mrp>`
   测量每帧 `step`、`framebuffer.flush`、内存与追踪摘要（基准样本
-  `test/fixtures/bench.mrp`）；
+  `tests/fixtures/bench.mrp`）；
 - 测试：`packages/mrp/test/apiTracer.test.ts`、`performance.test.ts`、
   `session.test.ts`（未注册跳板 33 → `UNKNOWN_API` 并记录缺失 API）；
 - Lua / 真实 ABI 路径把真实 150 槽调用按槽号映射为 `ApiCallRecord`（已登记

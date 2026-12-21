@@ -22,16 +22,16 @@ accepted
 - **API 契约测试** `packages/runtime/test/abiContract.test.ts`：固定 33 个 HLE API 的
   顺序、名称、跳板地址（`0x0001_0000 + index * 4`）、参数类型与返回类型；新 API
   只能追加在表尾，必须同步更新契约表，防止跳板地址漂移破坏合成样本 / 真实扩展。
-- **合成样本 golden 测试** `test/goldenSamples.test.ts`：对 `hello.mrp`（初始 /
+- **合成样本 golden 测试** `tests/goldenSamples.test.ts`：对 `hello.mrp`（初始 /
   Enter 高亮 / Escape 退出）与 `bench.mrp`（两帧定时器绘制）的 RGB565 帧缓冲原始
   字节做 SHA-256 golden，并断言脏区、事件、退出码与 API 调用总数。
-- **畸形输入安全性** `test/malformed.test.ts`：确定性随机字节、任意长度截断、
+- **畸形输入安全性** `tests/malformed.test.ts`：确定性随机字节、任意长度截断、
   字节翻转、损坏 gzip、畸形 `.ext`；断言仅产生 `MrpFormatError` / `MrpLoadError`、
   不挂起、不越界读取。
-- **许可证头检查** `test/licenseHeaders.test.ts`：递归扫描自有源码 / 脚本 / 样式
+- **许可证头检查** `tests/licenseHeaders.test.ts`：递归扫描自有源码 / 脚本 / 样式
   （排除 `.git`、`node_modules`、`dist`、`.tmp`、`vendor`），要求文件头部包含
   「自由软件」与「GNU 通用公共许可证」声明。
-- **发布配置守卫** `test/releaseConfig.test.ts`：校验 CI / Pages 工作流命令与权限、
+- **发布配置守卫** `tests/releaseConfig.test.ts`：校验 CI / Pages 工作流命令与权限、
   `NOTICE` 必需条目与各包 README 存在性及 API 示例代码块。
 
 ### 2. Gzip 输出上限与畸形输入

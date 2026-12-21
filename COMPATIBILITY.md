@@ -8,7 +8,7 @@
 
 | 范围 | 状态 | 说明 |
 |---|---|---|
-| 合成 `.mrp`（`main.bin` ARM 主程序） | ✅ 可运行 | `test/fixtures/synthetic.mrp`、`apps/web/public/samples/hello.mrp`、`test/fixtures/bench.mrp` |
+| 合成 `.mrp`（`main.bin` ARM 主程序） | ✅ 可运行 | `tests/fixtures/synthetic.mrp`、`apps/web/public/samples/hello.mrp`、`tests/fixtures/bench.mrp` |
 | Web 宿主 / Worker / Canvas / 输入 / 样本库 / 音频 / 网络 | ✅ 可用 | 阶段 6–7 实现；浏览器无头实测通过 |
 | `.mrp` 包结构解析（MRPG 头、CRC、条目表、gzip） | ✅ 可用 | 真实样本 `helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp` 均可解析并列出条目 |
 | 真实商业 MRP 应用启动（`start.mr`） | ⚠️ 部分 | 已实现 Lua 5.0 VM / 固件 API、真实 `.ext` 150 槽 ABI、真实图形 / 输入槽与 Web 显存 / 输入桥接（ADR-0012 / ADR-0013 / ADR-0014）；PvZ、反恐特警2、超级魂斗罗、幻想三国四个本地样本均可加载并进入 `running`（ADR-0016）；PvZ 可显示启动图 / `OURPALM` / 植物大战僵尸主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 输出真实脏帧；文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档可写入并在新会话中读到（ADR-0015）；真实音频 / 网络、宿主 UI 与完整玩法仍未验证，Web 宿主尚未注入持久化 `SandboxStorage` |
@@ -191,7 +191,7 @@ pnpm e2e:real --frames 120 --press 112 --post-frames 360  # 追加软键输入�
   - `perFrame.framebufferFlushMs`：包装 `runtime.framebuffer.flush` 统计的显存回写耗时；
   - `memory`：`process.memoryUsage()`（heapUsed / rss / external）；
   - `diagnostics.trace`：API 黑盒追踪汇总；
-- 基准样本：`test/fixtures/bench.mrp`（`pnpm bench:mrp` 生成）——主程序注册 16ms 周期
+- 基准样本：`tests/fixtures/bench.mrp`（`pnpm bench:mrp` 生成）——主程序注册 16ms 周期
   定时器，每帧回调执行 12 次 `mr_fillRect(0, y, 240, 2, color)`（200 帧 = 2400 次绘制
   API + 2400 次 flush + 1 次 `mr_timerAdd` = 2401 次 API 调用）。
 
@@ -230,7 +230,7 @@ Google Chrome 149.0.7827.53（headless）；每次运行 200 帧、重复 3 次�
 pnpm bench:mrp
 pnpm build
 for i in 1 2 3; do
-  pnpm profile:mrp test/fixtures/bench.mrp --frames 200 --json
+  pnpm profile:mrp tests/fixtures/bench.mrp --frames 200 --json
 done
 ```
 

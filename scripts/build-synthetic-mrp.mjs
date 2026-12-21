@@ -6,7 +6,7 @@
  *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
  * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
  *
- * 用法：pnpm synthetic:mrp [输出路径]（默认 test/fixtures/synthetic.mrp）
+ * 用法：pnpm synthetic:mrp [输出路径]（默认 tests/fixtures/synthetic.mrp）
  *
  * 生成包包含：
  *   - main.bin：ARM 指令 `mov r0, #0x37; add r0, r0, #1; bx lr`（入口返回）
@@ -22,7 +22,7 @@ import { gzipSync } from "node:zlib";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(
   process.cwd(),
-  process.argv[2] ?? resolve(repoRoot, "test", "fixtures", "synthetic.mrp"),
+  process.argv[2] ?? resolve(repoRoot, "tests", "fixtures", "synthetic.mrp"),
 );
 
 function crc32(bytes) {

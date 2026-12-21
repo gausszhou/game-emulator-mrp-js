@@ -105,7 +105,7 @@ pnpm demo:mrp            # 重新生成 public/samples/hello.mrp
 3. 点击手机右侧「返回 / 挂断」键后状态镜像变为「已停止」，底部 toast 提示「应用已退出
    （退出码 0）」；
 4. 默认手机主页按左软键 / OK 或点击进入应用列表，右软键进入应用商店；通过文件选择导入
-   `test/fixtures/synthetic.mrp` 后应用列表新增该样本且不自动启动；
+   `tests/fixtures/synthetic.mrp` 后应用列表新增该样本且不自动启动；
 5. Pages 模式下通过 `/game-emulator-mrp-js/` 子路径访问同样可加载 Worker 与样本。
 6. 设置面板切换「启用宿主音频输出」会清空播放队列并停止后续音频；离线事件更新隐藏
    状态镜像中的「离线」标记并显示底部 toast 提示；
@@ -133,7 +133,7 @@ Node 端对应测试：`apps/web/test/display.test.ts`、`input.test.ts`、`stor
 `audioPipeline.test.ts`、`diagnosticsReport.test.ts`、`loop.test.ts`、
 `shortcuts.test.ts`、`vconsole.test.ts`、`osShell.test.ts`、`osMode.test.ts`、
 `osStore.test.ts`，以及根目录
-`test/demoSample.test.ts`。
+`tests/demoSample.test.ts`。
 
 ## 许可证
 

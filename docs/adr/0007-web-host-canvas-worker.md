@@ -77,7 +77,7 @@ API 只出现在 `apps/web`，核心包保持 DOM-free 且可在 Node 测试。
 - 内置演示样本 `apps/web/public/samples/hello.mrp` 由
   `scripts/build-demo-mrp.mjs` 生成并提交：主程序绘制蓝底、红 / 绿块与白框并注册事件
   回调；`KEY_DOWN` 绘制黄色块，Escape/返回（27）调用 `mr_exit(0)`。
-  Node 侧 `test/demoSample.test.ts` 与浏览器验收使用同一样本验证初始绘制、按键高亮与退出。
+  Node 侧 `tests/demoSample.test.ts` 与浏览器验收使用同一样本验证初始绘制、按键高亮与退出。
 
 ### 6. 部署
 

@@ -15,7 +15,7 @@
  *   - 事件回调：KEY_DOWN 时绘制黄色块 fillRect(20,140,80,20,0xFFE0)；
  *     若按键码为 27（Escape/返回）则 mr_exit(0)；
  *   - HLE 桩地址来自 `@gausszhou/mrp-runtime` 的固定注册顺序
- *     （见 packages/runtime/README.md）；`test/demoSample.test.ts` 会实际启动
+ *     （见 packages/runtime/README.md）；`tests/demoSample.test.ts` 会实际启动
  *     此样本验证地址与行为一致。
  */
 

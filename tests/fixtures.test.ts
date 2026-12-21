@@ -22,7 +22,7 @@ import {
 
 const fixture = join(import.meta.dirname, "fixtures", "synthetic.mrp");
 
-describe("合成 MRP 夹具（test/fixtures/synthetic.mrp）", () => {
+describe("合成 MRP 夹具（tests/fixtures/synthetic.mrp）", () => {
   it("头部 CRC32、条目列表与诊断文本稳定", () => {
     const bytes = new Uint8Array(readFileSync(fixture));
     expect(bytes.length).toBe(488);

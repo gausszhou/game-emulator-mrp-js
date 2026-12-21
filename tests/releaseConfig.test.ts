@@ -58,7 +58,7 @@ describe("许可与文档完备性", () => {
     expect(notice).toContain("Vue 3");
     expect(notice).toContain("MIT");
     expect(notice).toContain("GPLv2 源文件声明规范");
-    expect(notice).toContain("test/licenseHeaders.test.ts");
+    expect(notice).toContain("tests/licenseHeaders.test.ts");
     expect(read("LICENSE")).toContain("GNU GENERAL PUBLIC LICENSE");
   });
 

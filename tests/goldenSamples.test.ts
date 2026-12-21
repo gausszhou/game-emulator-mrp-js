@@ -5,7 +5,7 @@
  *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
  * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
  *
- * 样本内容与生成脚本均已提交（`test/fixtures/*.mrp`、
+ * 样本内容与生成脚本均已提交（`tests/fixtures/*.mrp`、
  * `apps/web/public/samples/hello.mrp`）；哈希使用 RGB565 帧缓冲原始字节
  * （`framebuffer.snapshotBytes()`，小端）。
  */
@@ -75,7 +75,7 @@ describe("合成样本 golden", () => {
   it("bench.mrp：两帧定时器绘制后的帧缓冲与 API 计数 golden", async () => {
     const session = await MrpSession.create({
       packageBytes: new Uint8Array(
-        readFileSync(join(root, "test", "fixtures", "bench.mrp")),
+        readFileSync(join(root, "tests", "fixtures", "bench.mrp")),
       ),
       clock,
       frameInstructionBudget: 200_000,

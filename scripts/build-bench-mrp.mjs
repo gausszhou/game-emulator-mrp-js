@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * MRP 模拟器 —— 性能基线合成样本生成器（`test/fixtures/bench.mrp`）。
+ * MRP 模拟器 —— 性能基线合成样本生成器（`tests/fixtures/bench.mrp`）。
  *
  * 本文件是自由软件：你可以依照自由软件基金会发布的 GNU 通用公共许可证
  *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
@@ -22,7 +22,7 @@ import { gzipSync } from "node:zlib";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = resolve(
   process.cwd(),
-  process.argv[2] ?? resolve(repoRoot, "test/fixtures/bench.mrp"),
+  process.argv[2] ?? resolve(repoRoot, "tests/fixtures/bench.mrp"),
 );
 
 const CODE_START = 0x0010_0000;

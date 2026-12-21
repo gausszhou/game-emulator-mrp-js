@@ -261,7 +261,7 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - **黑盒追踪**：`ApiTracer` 常驻 `AbiBridge.onApiCall`，有界聚合未知跳板调用、失败调用与
   API 使用统计，`session.tracer` / `diagnostics().apiTrace` / 诊断报告 / `pnpm trace:mrp`
   可读输出；未知跳板调用直接作为「缺失 API」证据；
-- **性能基线**：`test/fixtures/bench.mrp`（16ms 定时器每帧 12 次 `fillRect`）+
+- **性能基线**：`tests/fixtures/bench.mrp`（16ms 定时器每帧 12 次 `fillRect`）+
   `pnpm profile:mrp`（每帧 step、framebuffer flush、内存、追踪统计；固定 16.67ms 假时钟）；
   Web 状态镜像显示 FPS（无头 Chrome 实测约 60 FPS）；
 - **热点优化**：`VgaFrameBuffer.flush()` 复用整屏回写缓冲并批量复制（小端 `Uint16Array`），
@@ -271,10 +271,10 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 **阶段 9 落地实现（工程化、发布与安全）**（见 [ADR-0010](./adr/0010-release-engineering-and-safety-guards.md) 与 [docs/EXTENSIONS.md](./docs/EXTENSIONS.md)）：
 
 - **测试护栏**：`packages/runtime/test/abiContract.test.ts` 固定 33 个 HLE API 的顺序 /
-  地址 / 参数 / 返回类型；`test/goldenSamples.test.ts` 对 `hello.mrp` 与 `bench.mrp`
-  帧缓冲做 SHA-256 golden；`test/malformed.test.ts` 覆盖随机字节、截断、翻转、损坏
-  gzip 与畸形 `.ext`；`test/licenseHeaders.test.ts` 守卫全仓 GPLv2 源文件声明头；
-  `test/releaseConfig.test.ts` 守卫 CI / Pages 工作流与 NOTICE / README；
+  地址 / 参数 / 返回类型；`tests/goldenSamples.test.ts` 对 `hello.mrp` 与 `bench.mrp`
+  帧缓冲做 SHA-256 golden；`tests/malformed.test.ts` 覆盖随机字节、截断、翻转、损坏
+  gzip 与畸形 `.ext`；`tests/licenseHeaders.test.ts` 守卫全仓 GPLv2 源文件声明头；
+  `tests/releaseConfig.test.ts` 守卫 CI / Pages 工作流与 NOTICE / README；
 - **安全上限**：`gunzipStream` 新增 `maxOutputBytes`（默认 64 MiB，超限抛 `RangeError`
   并取消流），`MrpPackage.readEntry` 包装为 `MrpFormatError("BAD_GZIP")`；与零页不映射、
   指令预算、事件 / Socket / 样本库上限共同形成防御；
@@ -432,7 +432,7 @@ packages/
   mrp/                    @gausszhou/mrp    平台装配与对外门面（MRP 会话、设备档案）
 scripts/                  构建、验收、基准与检查脚本
 docs/                     架构设计、ADR（架构决策记录）
-test/                     跨包集成测试
+tests/                    跨包集成测试
 ```
 
 依赖方向：
@@ -464,7 +464,7 @@ pal / unicorn ──▶ （零依赖）
 - ESM 源码，内部相对导入带 `.ts` 后缀；测试用 Vitest（Node 环境），位于 `packages/*/test/**/*.test.ts` 与 `apps/*/test/**/*.test.ts`。
 - 根脚本统一入口：`pnpm dev`（`apps/web`）、`pnpm build`、`pnpm typecheck`、`pnpm test`、`pnpm preview`；单包操作使用 `pnpm --filter <包名> ...`。
 - 开发服务器端口避开 `game-emulator-j2me-js` 使用的 1648。
-- 依赖守卫测试（`packages/core/test/layering.test.ts` 或独立 `test/layering.test.ts`）检查各包 `package.json` 的依赖与源码导入，防止跨层反向依赖。
+- 依赖守卫测试（`packages/core/test/layering.test.ts` 或独立 `tests/layering.test.ts`）检查各包 `package.json` 的依赖与源码导入，防止跨层反向依赖。
 
 ---
 

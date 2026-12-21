@@ -56,7 +56,7 @@ accepted
 
 ### 3. 性能基线工具与基准样本
 
-- 新增 `test/fixtures/bench.mrp`（`pnpm bench:mrp` 生成）：主程序注册 16ms 周期
+- 新增 `tests/fixtures/bench.mrp`（`pnpm bench:mrp` 生成）：主程序注册 16ms 周期
   定时器，每帧回调执行 12 次 `mr_fillRect`，用于稳定测量 API 分发 / 绘制 / 显存回写；
 - 新增 `summarizeTimings()`（`packages/mrp/src/performance.ts`）：最近秩百分位统计；
 - 新增 `pnpm profile:mrp`：固定 16.67ms 假时钟逐帧 `step()`，测量每帧墙钟耗时、
