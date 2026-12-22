@@ -3,6 +3,8 @@
 > 后续修订：真实图形 / 输入槽与 Web 显存 / 输入桥接已由 [ADR-0014](./0014-real-ext-graphics-input-bridge.md)
 > 接入；本文中“真实绘制 / 输入 / 音频槽多为占位、Web 仍看到空闲帧缓冲”的表述代表
 > 当时边界，音频 / 网络 / Lua C API 内部表等缺口仍沿用本文记录。
+> 真实扩展的 host / 扩展双堆 arena、平台内存、私有加载器 cacheSync 装载与故障
+> 现场保留已由 [ADR-0022](./0022-real-ext-platform-memory-and-private-loader.md) 修订。
 
 ## Status
 

@@ -163,6 +163,21 @@ function buildRamFile(name: string, data: Uint8Array): Uint8Array {
   return ram;
 }
 
+/**
+ * helper：R2 作为地址、R3 作为长度，调用 `mr_TestCom1(0, 9, R2, R3)`。
+ * 用于验证私有加载器在 cacheSync 阶段把最近读到的扩展镜像搬进目标地址。
+ */
+const CACHE_SYNC_HELPER_WORDS = [
+  0xe92d_4010, // push {r4, lr}
+  0xe3a0_0000, // mov r0, #0
+  0xe3a0_1009, // mov r1, #9
+  0xe24f_4054, // sub r4, pc, #0x54 -> image+0
+  0xe594_4000, // ldr r4, [r4]       ; table
+  0xe594_420c, // ldr r4, [r4, #0x20c] ; table[131] mr_TestCom1
+  0xe12f_ff34, // blx r4
+  0xe8bd_8010, // pop {r4, pc}
+];
+
 describe("RealExtRuntime", () => {
   it("安装 150 槽表、内部表并支持加载/调用最小 .ext", async () => {
     const runtime = await RealExtRuntime.create({
@@ -451,6 +466,95 @@ describe("RealExtRuntime", () => {
         0,
       );
       expect(missingCall.returnValue).toBe(8);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("mr_platEx(1305) 返回盘符容量结构，未知盘符返回 MR_IGNORE", async () => {
+    const runtime = await RealExtRuntime.create({
+      filesystem: { read: () => undefined },
+    });
+    try {
+      const image = buildFileAccessExtension(PATH_QUERY_HELPER_WORDS);
+      runtime.loadExtension({ bytes: image, length: image.length }, 0);
+
+      const call = runtime.callExtension(
+        { bytes: new TextEncoder().encode("c:"), length: 2 },
+        1305,
+      );
+      expect(call.returnValue).toBe(0);
+      expect(call.output?.length).toBe(16);
+      const output = call.output!;
+      const view = new DataView(output.buffer, output.byteOffset, output.byteLength);
+      expect([
+        view.getUint32(0, true),
+        view.getUint32(4, true),
+        view.getUint32(8, true),
+        view.getUint32(12, true),
+      ]).toEqual([1874, 1024 * 1024, 1873, 1024 * 1024]);
+
+      const unknown = runtime.callExtension(
+        { bytes: new TextEncoder().encode("z:"), length: 2 },
+        1305,
+      );
+      expect(unknown.returnValue).toBe(1);
+      expect(unknown.output?.length ?? 0).toBe(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("私有加载器在 cacheSync 阶段把最近读到的 MRPGCMAP 镜像搬到目标地址", async () => {
+    const extensionImage = new Uint8Array(0x40);
+    extensionImage.set(new TextEncoder().encode("MRPGCMAP"), 0);
+    extensionImage.fill(0x5a, 8);
+    const runtime = await RealExtRuntime.create({
+      filesystem: {
+        read: (name) => (name === "graph.ext" ? extensionImage : undefined),
+      },
+    });
+    try {
+      const readImage = buildMinimalExt(READ_FILE_HELPER_WORDS);
+      runtime.loadExtension({ bytes: readImage, length: readImage.length }, 0);
+      const fileLengthPointer = runtime.register(new Uint8Array(4));
+      runtime.callExtension(
+        {
+          bytes: new TextEncoder().encode("graph.ext\0"),
+          length: 10,
+        },
+        fileLengthPointer,
+      );
+      expect(runtime.readU32(fileLengthPointer)).toBe(extensionImage.length);
+
+      const cacheSyncImage = buildMinimalExt(CACHE_SYNC_HELPER_WORDS);
+      runtime.loadExtension(
+        { bytes: cacheSyncImage, length: cacheSyncImage.length },
+        0,
+      );
+
+      const target = 0x4001_8800;
+      runtime.writeU32(target, 0x0001_1000);
+      runtime.writeU32((target + 4) >>> 0, 0x0000_2222);
+      runtime.writeU32((target + 8) >>> 0, 0);
+      runtime.writeU32((target + 12) >>> 0, 0);
+
+      const call = runtime.callExtension(
+        { pointer: target, length: extensionImage.length },
+        0,
+      );
+      expect(call.returnValue).toBe(0);
+      expect(runtime.readBytes((target + 8) >>> 0, extensionImage.length - 8)).toEqual(
+        extensionImage.subarray(8),
+      );
+
+      // 正文已存在时不覆盖，避免破坏普通扩展。
+      runtime.writeU32((target + 8) >>> 0, 0xdead_beef);
+      runtime.callExtension(
+        { pointer: target, length: extensionImage.length },
+        0,
+      );
+      expect(runtime.readU32((target + 8) >>> 0)).toBe(0xdead_beef);
     } finally {
       runtime.close();
     }

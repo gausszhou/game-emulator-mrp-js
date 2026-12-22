@@ -1,5 +1,9 @@
 # 启动预算与真实扩展槽表补齐
 
+> 后续修订：真实扩展的 host / 扩展双堆 arena、平台内存、私有加载器 cacheSync 装载
+> 与故障现场保留由 [ADR-0022](./0022-real-ext-platform-memory-and-private-loader.md)
+> 修订；本文的启动预算与槽表结论仍沿用。
+
 ## Status
 
 accepted（扩展 [ADR-0006](./0006-session-loop-and-input-events.md) §5 与

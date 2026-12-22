@@ -67,6 +67,12 @@ Unicorn 要求手动映射内存。为 MRP 规划一块隔离且按 4KB 页对�
 - 零页不映射，任何空指针访问立即触发 Unicorn 异常，配合寄存器快照可快速定位崩溃。
 - 跳板区与代码区分离，便于用 `UC_HOOK_CODE` 按地址区间精确拦截 Guest → Host 调用。
 - 显存区独立于堆区，渲染循环可直接读取，无需经过堆分配器。
+- 真实 `.ext` 运行时（ADR-0022）将堆区进一步分为 host arena `0x0060_0000 - 0x00BF_FFFF`
+  （6 MiB，宿主 `mr_malloc` / 运行时缓冲区）与扩展内存管理器 arena
+  `0x00C0_0000 - 0x00DF_FFFF`（2 MiB，`LG_mem_*` / `mr_mem_get`）；两者互不重叠。
+  该运行时还额外映射 `0x4000_0000 - 0x401F_FFFF` 平台内存（2 MiB，每实例独立、
+  零初始化、RWX），供部分私有加载器在其中暂存 / 执行扩展代码；它不加入合成
+  `AbiBridge` 的 `MRP_MEMORY_REGIONS`。
 - 哨兵地址 `0x0001FFFF` 位于跳板区末尾，作为 Host → Guest 回调的固定返回点
   （Thumb interworking 地址；实际停止地址为偶数 `0x0001FFFE`，该半字处放置 Thumb `b .` 兜底）。
 
@@ -351,6 +357,13 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   （[ADR-0020](./adr/0020-real-ext-fake-network-and-pointer-reclaim.md)），同时
   以自造扩展测试锁定启动预算隔离与槽 82。四个本地真实样本（PvZ、反恐特警2、
   超级魂斗罗、幻想三国）可创建会话、启动并步进帧；
+- **平台内存、私有加载器与双堆 arena**（[ADR-0022](./adr/0022-real-ext-platform-memory-and-private-loader.md)）：
+  真实扩展映射 2 MiB 平台内存 `0x4000_0000`；host 堆 6 MiB 与扩展 MRC 内存管理器
+  arena 2 MiB 隔离，避免宿主块头破坏 `LG_mem_*` 空闲链表；`mr_platEx(1305)` 返回
+  盘符容量结构；slot 125 记录最近 `MRPGCMAP` 镜像，slot 131 code 9（cacheSync）
+  在目标记录头已存在且正文为空时把镜像正文复制到目标 `+8`。故障对象保留
+  `#runGuestCall` 恢复寄存器前的现场，错误通过 Lua VM 包装时保留 `cause`，使诊断中的
+  `pc` / 寄存器和消息一致；
 - 当前限制：真实音频 / 网络能力、宿主对话框 / 菜单等 UI 槽（69–77 目前为占位）、
   `mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
   `_mr_c_internal_table` 的 Lua C API 函数项仍待补；Lua 模式仍保留一个空闲合成

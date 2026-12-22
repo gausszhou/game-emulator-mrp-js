@@ -62,6 +62,7 @@ import { LuaBudgetError } from "./lua/value.ts";
 import { LuaSessionBackend, type LuaSessionDiagnostics } from "./lua/sessionBackend.ts";
 import {
   RealExtBudgetError,
+  RealExtError,
   type RealExtGlyphProvider,
 } from "./realExt.ts";
 
@@ -362,6 +363,24 @@ export function encodeInputEvent(event: InputEvent): {
         p2: (event.y ?? 0) >>> 0,
       };
   }
+}
+
+/**
+ * 从异常链中找出真实 `.ext` 运行时在恢复保存寄存器之前抓取的现场。
+ *
+ * Lua VM 会把宿主错误包装成 `LuaError`，这里沿 `cause` 链找回原始
+ * `RealExtError`，避免故障报告使用已恢复的（通常是全零的）寄存器。
+ */
+function realExtFaultSnapshot(error: unknown): RegisterSnapshot | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && current !== null && current !== undefined; depth += 1) {
+    if (current instanceof RealExtError && current.snapshot !== undefined) {
+      return current.snapshot;
+    }
+    if (typeof current !== "object") break;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
 }
 
 function emptyRegisterSnapshot(): RegisterSnapshot {
@@ -1177,10 +1196,15 @@ export class MrpSession {
 
   #recordLuaError(error: unknown): void {
     let snapshot: RegisterSnapshot;
-    try {
-      snapshot = captureRegisterSnapshot(this.#lua!.realExt.cpu);
-    } catch {
-      snapshot = emptyRegisterSnapshot();
+    const source = realExtFaultSnapshot(error);
+    if (source !== undefined) {
+      snapshot = source;
+    } else {
+      try {
+        snapshot = captureRegisterSnapshot(this.#lua!.realExt.cpu);
+      } catch {
+        snapshot = emptyRegisterSnapshot();
+      }
     }
     if (error instanceof LuaBudgetError || error instanceof RealExtBudgetError) {
       const pc =

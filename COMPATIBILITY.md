@@ -11,9 +11,9 @@
 | 合成 `.mrp`（`main.bin` ARM 主程序） | ✅ 可运行 | `tests/fixtures/synthetic.mrp`、`apps/web/public/samples/hello.mrp`、`tests/fixtures/bench.mrp` |
 | Web 宿主 / Worker / Canvas / 输入 / 样本库 / 音频 / 网络 | ✅ 可用 | 阶段 6–7 实现；浏览器无头实测通过 |
 | `.mrp` 包结构解析（MRPG 头、CRC、条目表、gzip） | ✅ 可用 | 真实样本 `helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp` 均可解析并列出条目 |
-| 真实商业 MRP 应用启动（`start.mr`） | ⚠️ 部分 | 已实现 Lua 5.0 VM / 固件 API、真实 `.ext` 150 槽 ABI、真实图形 / 输入槽与 Web 显存 / 输入桥接（ADR-0012 / ADR-0013 / ADR-0014）；PvZ、反恐特警2、超级魂斗罗、幻想三国四个本地样本均可加载并进入 `running`（ADR-0016）；PvZ 可显示启动图 / `OURPALM` / 植物大战僵尸主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 输出真实脏帧；文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档可写入并在新会话中读到（ADR-0015）；真实音频 / 网络、宿主 UI 与完整玩法仍未验证，Web 宿主尚未注入持久化 `SandboxStorage` |
-| 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 真实 150 槽 ABI 已可加载 / 执行 `mrc_loader.ext` 与 `cfunction.ext`，并由 cfunction 内部加载 `game.ext`；基础内存 / 字符串 / 文件 / 定时器 / MD5、`$` ram 文件同步 gzip、图形 / 输入槽 29 / 30 / 118–124 / 128 / 129 可用；文件槽按工作目录解析并共享会话 VFS（ADR-0015）；51–90 槽名已按参考固件更正，网络槽 81–90 在离线环境中假装成功、不再返回 `MR_FAILED`（ADR-0016 / ADR-0020）；音频 / 宿主对话框与菜单 UI、槽 147 / 148、Lua C API 内部表项与证书校验未补齐 |
-| 真实 HLE API 覆盖 | ⚠️ 部分 | 合成路径 33 个 HLE API；真实路径按 150 槽 ABI 实现基础槽、图形 / 输入槽、网络 / 菜单等占位槽（ADR-0016）；`mr_platEx(1204)` 已实现路径切换 / 查询，文件槽接入会话 VFS；音频 / 网络真实能力与部分图形扩展槽仍为占位；追踪器可记录真实槽号并映射已登记名称 |
+| 真实商业 MRP 应用启动（`start.mr`） | ⚠️ 部分 | 已实现 Lua 5.0 VM / 固件 API、真实 `.ext` 150 槽 ABI、真实图形 / 输入槽与 Web 显存 / 输入桥接（ADR-0012 / ADR-0013 / ADR-0014）；PvZ、反恐特警2、超级魂斗罗、幻想三国四个本地样本均可加载并进入 `running`（ADR-0016）；追加的本地样本 `490111_240x320_sanguo.mrp` 在补齐 `mr_platEx(1305)`、平台内存与私有加载器 cacheSync 装载后也可启动并运行（ADR-0022）；PvZ 可显示启动图 / `OURPALM` / 植物大战僵尸主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 输出真实脏帧；文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档可写入并在新会话中读到（ADR-0015）；真实音频 / 网络、宿主 UI 与完整玩法仍未验证，Web 宿主尚未注入持久化 `SandboxStorage` |
+| 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 真实 150 槽 ABI 已可加载 / 执行 `mrc_loader.ext` 与 `cfunction.ext`，并由 cfunction 内部加载 `game.ext`；基础内存 / 字符串 / 文件 / 定时器 / MD5、`$` ram 文件同步 gzip、图形 / 输入槽 29 / 30 / 118–124 / 128 / 129 可用；文件槽按工作目录解析并共享会话 VFS（ADR-0015）；51–90 槽名已按参考固件更正，网络槽 81–90 在离线环境中假装成功、不再返回 `MR_FAILED`（ADR-0016 / ADR-0020）；真实扩展平台内存 `0x4000_0000`（2 MiB）、私有加载器在 cacheSync 阶段的镜像装载与 host / 扩展双堆 arena 已补齐（ADR-0022）；音频 / 宿主对话框与菜单 UI、槽 147 / 148、Lua C API 内部表项与证书校验未补齐 |
+| 真实 HLE API 覆盖 | ⚠️ 部分 | 合成路径 33 个 HLE API；真实路径按 150 槽 ABI 实现基础槽、图形 / 输入槽、网络 / 菜单等占位槽（ADR-0016）；`mr_platEx(1204)` 已实现路径切换 / 查询、`mr_platEx(1305)` 已实现盘符容量查询，文件槽接入会话 VFS；音频 / 网络真实能力与部分图形扩展槽仍为占位；追踪器可记录真实槽号并映射已登记名称 |
 | 真实输入键码 / 存档路径 / 资源格式（BMP/MID 等） | ⚠️ 部分 | 真实输入已按 Mythroad `mr_c_event_st` 映射（软键 / 方向 / OK / 指针，PvZ 主菜单已响应）；BMP 等资源仍以原始字节读取，由游戏自行解码；PvZ 存档文件名 / 槽位元数据读写已小范围验证，完整读档进入关卡与跨 Web 刷新持久化未验证；真实字体可由 Web `OffscreenCanvas` 提供者或包内 `system/gb16.uc2` 提供，Node 无提供者且无字库时文字为空 |
 
 ## 2. 真实样本追踪记录（本地 `.tmp/`，不提交）
@@ -67,8 +67,9 @@
   僵尸主菜单；该次运行共 480 帧，交互阶段有 120 个真实脏帧、扩展调用从 46 增至 167，
   显存指纹发生变化。主菜单可响应软键 / OK / 指针输入并打开存档 / 读档界面；
 - 加载期间 cfunction 还会打印 `Mem-S: WARNING:no memory,need[...]`。这是它用
-  `mr_malloc` 建立的约 600 KiB 内部控制内存池耗尽后的告警；宿主 8 MiB 堆当时仍有约
-  6.8 MiB 空闲，主菜单仍能加载。该告警目前不阻塞主流程，后续需要与真实设备日志对照；
+  `mr_malloc` 建立的约 600 KiB 内部控制内存池耗尽后的告警；当时宿主 8 MiB 堆仍有约
+  6.8 MiB 空闲，主菜单仍能加载（ADR-0022 后 host 堆为 6 MiB、扩展 MRC arena 为 2 MiB）。
+  该告警目前不阻塞主流程，后续需要与真实设备日志对照；
 - 真实扩展使用 `mr_platEx(1204)` 查询 / 切换路径：启动与打开存档界面时调用
   `mr_platEx(1204, "Y")` 取当前路径，再以空串回到 C 盘根目录；文件槽以
   `gzwdzjs.mrp`（包内只读条目）和 `gzwdzjs\植物大战僵尸.sav` 等相对路径打开文件。
@@ -113,6 +114,33 @@
   有真实像素变化；`幻想三国` 在网络槽假装成功后显示“冒泡网游 / 正在连接服务器”，
   `反恐特警2` / `超级魂斗罗` 显示真实启动画面与软键标签。浏览器端尚未验证完整菜单 /
   关卡流程与音频 / 网络交互。
+
+### 追加真实样本：`490111_240x320_sanguo.mrp`（本地 `.tmp/resources_original/`，不提交）
+
+样本来自本地资源目录，用于复现 Web 宿主的 `App.vue` 运行故障：
+
+- 文件：`.tmp/resources_original/490111_240x320_sanguo.mrp`，505240 字节，SHA-256
+  `bcbac32ad7567e1112f0c15db6c8aae9752bfe4faf2f2492f5665e7332c51702`；
+- 报障现象：`guest-fault / LuaError`，消息为
+  `真实 .ext 执行失败：uc_emu_start 失败：UC_ERR_READ_UNMAPPED（code 6）...（PC=0x6ec444）`；
+  初始报告的故障对象里 `pc: 0`、寄存器快照全零；
+- 根因与修复链（[ADR-0022](./docs/adr/0022-real-ext-platform-memory-and-private-loader.md)）：
+  1. `game.ext` 调用 `mr_platEx(1305)` 查询盘符容量；旧实现返回成功但输出为空，
+     Guest 空指针解引用产生 `PC=0x6ec444` 故障；
+  2. `.ext` 自带 MRC 分配器与宿主 `mr_malloc` 共用同一 guest 堆并互相覆盖块头，导致
+     空闲链表扫描死循环并耗尽启动预算；现改为 host arena（6 MiB）与扩展库 arena
+     （2 MiB）互不重叠；
+  3. 私有加载器只在 `mr_TestCom1(9)`（cacheSync）阶段把最近读到的 `MRPGCMAP` 镜像搬到
+     目标记录头之后；补上该装载语义后扩展正文不再从全零内存执行；
+  4. 样本在 `0x4000_0000` 起的固定平台内存中存放并执行代码；按参考平台映射 2 MiB
+     （每实例独立、零初始化、可执行）；
+- 结果：`node scripts/e2e-real.mjs --sample .tmp/resources_original/490111_240x320_sanguo.mrp --frames 3000`
+  进入 `running`，3000 帧无故障；加载 `cfunction.ext`、`download.ext`、`game.ext`、
+  `graph.ext`、`skyfont.ext`、`verdload.ext` 六个扩展，API 追踪无未知 / 失败调用；
+  输出仍有 `Mem-S: WARNING:no memory,need[...]` 等已知警告，画面目前以启动 / 静态帧为主，
+  完整菜单、输入与玩法尚未验证；
+- 回归：`pnpm test`（327 个测试）与原有 PvZ、反恐特警2、超级魂斗罗、幻想三国样本的
+  `e2e:real` 均继续运行。
 
 ### Lua / 固件层本地进展（ADR-0012）
 

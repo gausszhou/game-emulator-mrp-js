@@ -26,7 +26,6 @@ import {
   FALLBACK_THUMB_LOOP,
   FRAMEBUFFER_SIZE,
   FRAMEBUFFER_START,
-  HEAP_END,
   HEAP_SIZE,
   HEAP_START,
   MEMORY_PERMISSION,
@@ -40,11 +39,13 @@ import {
   TRAMPOLINE_START,
   UnicornCpu,
   UnicornError,
+  captureRegisterSnapshot,
   normalizeCodeAddress,
   readUint32,
   writeUint32,
   type CodeHookHandle,
   type MemoryPermission,
+  type RegisterSnapshot,
 } from "@gausszhou/mrp-core";
 import {
   HeapAllocator,
@@ -90,11 +91,32 @@ const DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_POINTER_BYTES = HEAP_SIZE;
 const DEFAULT_MAX_FILE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_MAX_PRINT_CHARS = 64 * 1024;
+const EXT_IMAGE_MAGIC = [0x4d, 0x52, 0x50, 0x47, 0x43, 0x4d, 0x41, 0x50] as const;
 const REAL_SLOT_STACK_ARG_COUNT = 8;
 /** MRC 装载器会在 ram 文件解压缓冲区尾部写元数据；host 侧多留空间避免越界。 */
 const REAL_RAM_FILE_BUFFER_PADDING_BYTES = 0x2000;
 const MAX_RAM_FILENAME_BYTES = 256;
 const MAX_IMAGE_BYTES = CODE_SIZE;
+/**
+ * 将 guest 堆拆成两个互不重叠的 arena：
+ * - host arena：宿主 `mr_malloc` / `mr_free`（slot 0 / 1）与运行时自身的
+ *   字符串、文件缓冲区；
+ * - 扩展内存管理器 arena：真实固件 `LG_mem_*` 全局（slot 108–111 / 135 / 136）
+ *   暴露给 `.ext` 的地址空间，供扩展自带的 MRC 内存管理器分配。
+ *
+ * 参考固件的 `mr_malloc` 与 `LG_mem_*` 由同一分配器维护；本模拟器用 JS
+ * `HeapAllocator` 实现 slot 0，而真实 `.ext`（cfunction / game）会在 guest
+ * 内存中自带一份 MRC 分配器并直接按 `LG_mem_*` 管理整块区域。若两者共享
+ * 同一 arena，任一方写入都会破坏另一方的块头 / 空闲链表，表现为启动阶段
+ * 在空链表处死循环并耗尽指令预算。分开后两边各自独占一块连续区域。
+ */
+const HOST_HEAP_SIZE = 0x0060_0000;
+const EXT_MEMORY_START = HEAP_START + HOST_HEAP_SIZE;
+const EXT_MEMORY_SIZE = HEAP_SIZE - HOST_HEAP_SIZE;
+const EXT_MEMORY_END = EXT_MEMORY_START + EXT_MEMORY_SIZE;
+/** 真实扩展可访问的固定平台内存（参考平台布局，2 MiB）。 */
+const PLATFORM_MEMORY_START = 0x4000_0000;
+const PLATFORM_MEMORY_SIZE = 0x0020_0000;
 const MAX_GUEST_PATH_CHARS = 1024;
 const PATH_OUTPUT_BUFFER_BYTES = 4096;
 const DATA_SLOTS = new Set<number>([
@@ -270,16 +292,23 @@ export type RealExtErrorCode =
 export class RealExtError extends Error {
   readonly code: RealExtErrorCode;
   readonly slot: number | undefined;
+  /** 触发故障时的寄存器现场；在 `#runGuestCall` 恢复保存寄存器之前抓取。 */
+  snapshot: RegisterSnapshot | undefined;
 
   constructor(
     message: string,
     code: RealExtErrorCode,
-    options: { readonly slot?: number; readonly cause?: unknown } = {},
+    options: {
+      readonly slot?: number;
+      readonly cause?: unknown;
+      readonly snapshot?: RegisterSnapshot;
+    } = {},
   ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = "RealExtError";
     this.code = code;
     this.slot = options.slot;
+    this.snapshot = options.snapshot;
   }
 }
 
@@ -305,10 +334,11 @@ export class RealExtUnsupportedSlotError extends RealExtError {
 export class RealExtBudgetError extends RealExtError {
   readonly pc: number;
 
-  constructor(pc: number) {
+  constructor(pc: number, snapshot?: RegisterSnapshot) {
     super(
       `真实 .ext 指令预算耗尽（PC=0x${(pc >>> 0).toString(16)}）`,
       "BUDGET",
+      { snapshot },
     );
     this.name = "RealExtBudgetError";
     this.pc = pc;
@@ -525,6 +555,7 @@ export class RealExtRuntime
   #outputPointerAddress = 0;
   #outputLengthAddress = 0;
   #pathOutputBuffer = 0;
+  #diskInfoAddress = 0;
   #workDrive = "c";
   #workPath = "";
 
@@ -533,6 +564,8 @@ export class RealExtRuntime
   #loadingImage = 0;
   #lastLoadedBase: number | undefined;
   #lastLoadedSize = 0;
+  /** 最近一次 `mr_readFile` 读到的扩展镜像；私有加载器在 cacheSync 阶段才把它搬进目标地址。 */
+  #lastExtensionImage: Uint8Array | undefined;
 
   #timerRunning = false;
   #timerDueAt: number | undefined;
@@ -578,7 +611,10 @@ export class RealExtRuntime
       IMSI: device.IMSI ?? "000000000000000",
       hsver: device.hsver ?? 0,
     };
-    this.#heap = new HeapAllocator(cpu);
+    this.#heap = new HeapAllocator(cpu, {
+      start: HEAP_START,
+      size: HOST_HEAP_SIZE,
+    });
   }
 
   static async create(options: RealExtRuntimeOptions = {}): Promise<RealExtRuntime> {
@@ -1099,12 +1135,12 @@ export class RealExtRuntime
     allocateVariable(105, 0);
     allocateVariable(106, 0);
     allocateVariable(107, 0);
-    allocateVariable(108, HEAP_START);
-    allocateVariable(109, HEAP_SIZE);
-    allocateVariable(110, HEAP_END);
-    const memLeft = allocateVariable(111, HEAP_SIZE);
+    allocateVariable(108, EXT_MEMORY_START);
+    allocateVariable(109, EXT_MEMORY_SIZE);
+    allocateVariable(110, EXT_MEMORY_END);
+    const memLeft = allocateVariable(111, EXT_MEMORY_SIZE);
     allocateData(112, SMS_CFG_SIZE);
-    const memMin = allocateVariable(135, 0);
+    const memMin = allocateVariable(135, EXT_MEMORY_SIZE);
     const memTop = allocateVariable(136, 0);
     allocateFixedString(138, this.#parameter);
     allocateVariable(139, 0);
@@ -1114,10 +1150,14 @@ export class RealExtRuntime
     allocateFixedString(144, this.#entry);
     allocateData(146, 8);
 
-    // 变量分配完成后写入当前堆状态；表槽保存的是这些变量的地址。
-    writeUint32(this.cpu, memLeft, this.#heap.freeBytes);
-    writeUint32(this.cpu, memMin, 0);
-    writeUint32(this.cpu, memTop, this.#heap.allocatedBytes);
+    // 按参考固件 `_mr_mem_init` 初始化扩展内存管理器：首个空闲块位于
+    // EXT_MEMORY_START，`next` / `len` 均记录整块长度；head 结构（slot 146）
+    // 保持 next=0、len=0，表示链表首节点就是基址块。
+    writeUint32(this.cpu, EXT_MEMORY_START, EXT_MEMORY_SIZE);
+    writeUint32(this.cpu, (EXT_MEMORY_START + 4) >>> 0, EXT_MEMORY_SIZE);
+    writeUint32(this.cpu, memLeft, EXT_MEMORY_SIZE);
+    writeUint32(this.cpu, memMin, EXT_MEMORY_SIZE);
+    writeUint32(this.cpu, memTop, 0);
 
     for (let slot = 0; slot < REAL_EXT_TABLE_SLOTS; slot += 1) {
       if (DATA_SLOTS.has(slot)) continue;
@@ -1228,16 +1268,11 @@ export class RealExtRuntime
           instructionBudget: this.#instructionBudget,
         });
       } catch (error) {
-        let faultPc: number | undefined;
-        try {
-          faultPc = this.cpu.pc;
-        } catch {
-          faultPc = undefined;
-        }
-        throw this.#guestError(error, faultPc);
+        throw this.#guestError(error, this.#captureSnapshotSafe());
       }
       if (run.reason === "budget") {
-        throw new RealExtBudgetError(run.pc);
+        const snapshot = this.#captureSnapshotSafe();
+        throw new RealExtBudgetError(run.pc, snapshot);
       }
       if (run.reason === "stopped" && !this.#exited) {
         throw new RealExtError(
@@ -1254,22 +1289,34 @@ export class RealExtRuntime
     }
   }
 
-  #guestError(error: unknown, faultPc?: number): RealExtError {
-    if (error instanceof RealExtError) return error;
+  #guestError(error: unknown, snapshot?: RegisterSnapshot): RealExtError {
+    const faultPc = snapshot?.pc;
+    if (error instanceof RealExtError) {
+      if (error.snapshot === undefined) error.snapshot = snapshot;
+      return error;
+    }
     const suffix =
       faultPc === undefined ? "" : `（PC=0x${(faultPc >>> 0).toString(16)}）`;
     if (error instanceof UnicornError) {
       return new RealExtError(
         `真实 .ext 执行失败：${error.message}${suffix}`,
         "GUEST_FAULT",
-        { cause: error },
+        { cause: error, snapshot },
       );
     }
     return new RealExtError(
       `真实 .ext 执行失败：${error instanceof Error ? error.message : String(error)}${suffix}`,
       "GUEST_FAULT",
-      { cause: error },
+      { cause: error, snapshot },
     );
+  }
+
+  #captureSnapshotSafe(): RegisterSnapshot | undefined {
+    try {
+      return captureRegisterSnapshot(this.cpu);
+    } catch {
+      return undefined;
+    }
   }
 
   #memoryError(
@@ -1417,8 +1464,8 @@ export class RealExtRuntime
       const context = call.context;
       const memBase = context.arg(0);
       const memLen = context.arg(1);
-      if (memBase !== 0) context.writeU32(memBase, HEAP_START);
-      if (memLen !== 0) context.writeU32(memLen, HEAP_SIZE);
+      if (memBase !== 0) context.writeU32(memBase, EXT_MEMORY_START);
+      if (memLen !== 0) context.writeU32(memLen, EXT_MEMORY_SIZE);
       return 0;
     });
     this.#registerSlot(28, () => 0);
@@ -2731,10 +2778,51 @@ export class RealExtRuntime
     return true;
   }
 
+  /**
+   * `mr_platEx(1305)` 查询指定盘符的可用空间，返回 16 字节结构
+   * `{ total, tunit, account, unit }`（单位：块 / 每块字节数）。
+   *
+   * 参考固件的 A 盘较小；项目把 B / C 盘作为可写存储卡，返回与 C 盘相同
+   * 的名义容量，避免应用因存储卡空间不足拒绝继续（同时覆盖直接按 `'B'`
+   * 或 `'C'` 查询、只传盘符首字节的调用方）。未知盘符返回 `MR_IGNORE`。
+   */
+  #getDiskSpace(context: RealSlotContext): number {
+    const inputAddress = context.arg(1);
+    const outputPointerAddress = context.arg(3);
+    const outputLengthAddress = context.arg(4);
+    if (inputAddress === 0 || outputPointerAddress === 0 || outputLengthAddress === 0) {
+      return -1;
+    }
+    let drive: string;
+    try {
+      drive = this.readCString(inputAddress).slice(0, 1).toUpperCase();
+    } catch {
+      return -1;
+    }
+    let info: readonly [number, number, number, number];
+    if (drive === "A") {
+      info = [1722, 1024, 1271, 1024];
+    } else if (drive === "B" || drive === "C") {
+      info = [1874, 1024 * 1024, 1873, 1024 * 1024];
+    } else {
+      return 1;
+    }
+    if (this.#diskInfoAddress === 0) {
+      this.#diskInfoAddress = this.#malloc(16);
+    }
+    for (let index = 0; index < 4; index += 1) {
+      this.writeU32((this.#diskInfoAddress + index * 4) >>> 0, info[index]!);
+    }
+    this.writeU32(outputPointerAddress, this.#diskInfoAddress);
+    this.writeU32(outputLengthAddress, 16);
+    return 0;
+  }
+
   #platEx(context: RealSlotContext): number {
     const code = context.arg(0) | 0;
     const outputPointerAddress = context.arg(3);
     const outputLengthAddress = context.arg(4);
+    if (code === 1305) return this.#getDiskSpace(context);
     if (outputPointerAddress !== 0) this.writeU32(outputPointerAddress, 0);
     if (outputLengthAddress !== 0) this.writeU32(outputLengthAddress, 0);
     if (code === 1001) {
@@ -3042,6 +3130,7 @@ export class RealExtRuntime
         if (lengthPointer !== 0) this.writeU32(lengthPointer, 0);
         return 0;
       }
+      this.#rememberExtensionImage(data);
       const pointer = this.#registerWithPadding(data, REAL_RAM_FILE_BUFFER_PADDING_BYTES);
       if (lengthPointer !== 0) {
         this.writeU32(lengthPointer, data.length);
@@ -3062,6 +3151,7 @@ export class RealExtRuntime
       if (lengthPointer !== 0) this.writeU32(lengthPointer, 0);
       return 0;
     }
+    this.#rememberExtensionImage(data);
     const pointer = this.register(data);
     if (lengthPointer !== 0) this.writeU32(lengthPointer, data.length);
     return pointer;
@@ -3118,14 +3208,51 @@ export class RealExtRuntime
     switch (code) {
       case 9: {
         // 真实固件的 cacheSync：刷新指令缓存；无 MMU 设备上代码也可能位于堆内。
-        // 这里按页把请求范围提升为可执行，再刷新 Unicorn 的翻译缓存。
+        // 一些私有加载器先把扩展镜像读到临时缓冲区，只在 cacheSync 阶段才把
+        // 记录头之外的代码搬进目标地址；补齐这一步后再提升执行权限。
         this.#markExecutableRange(input, length);
+        this.#stageExtensionImage(input, length);
         this.cpu.flushTranslationCache();
         return 0;
       }
       default:
         return 0;
     }
+  }
+
+  #rememberExtensionImage(bytes: Uint8Array): void {
+    if (bytes.length < EXT_IMAGE_MAGIC.length || bytes.length > MAX_IMAGE_BYTES) return;
+    for (let index = 0; index < EXT_IMAGE_MAGIC.length; index += 1) {
+      if (bytes[index] !== EXT_IMAGE_MAGIC[index]) return;
+    }
+    this.#lastExtensionImage = new Uint8Array(bytes);
+  }
+
+  /**
+   * 兼容私有加载器的延迟装载：`cacheSync` 目标地址已写入
+   * `{ mr_table, P }` 头部且正文（+8/+12）仍为空时，把最近一次读到的
+   * `MRPGCMAP` 镜像从 +8 复制到目标地址。
+   *
+   * 普通扩展（cfunction 直接把读缓冲区当代码区）正文非空，不会触发复制。
+   */
+  #stageExtensionImage(address: number, length: number): void {
+    const image = this.#lastExtensionImage;
+    if (image === undefined || address === 0 || length <= 16) return;
+    if (image.length !== length) return;
+    let table: number;
+    let record: number;
+    let body0: number;
+    let body1: number;
+    try {
+      table = readUint32(this.cpu, address);
+      record = readUint32(this.cpu, (address + 4) >>> 0);
+      body0 = readUint32(this.cpu, (address + 8) >>> 0);
+      body1 = readUint32(this.cpu, (address + 12) >>> 0);
+    } catch {
+      return;
+    }
+    if (table === 0 || record === 0 || body0 !== 0 || body1 !== 0) return;
+    this.cpu.writeMemory((address + 8) >>> 0, image.subarray(8));
   }
 
   #markExecutableRange(address: number, length: number): void {
@@ -3182,6 +3309,14 @@ function mapRealExtMemory(cpu: UnicornCpu): void {
       start: STACK_START,
       size: STACK_SIZE,
       permissions: MEMORY_PERMISSION.READ | MEMORY_PERMISSION.WRITE,
+    },
+    {
+      // 真实扩展的平台内存：部分样本（如 490111_240x320_sanguo.mrp）
+      // 会直接读写 0x4000_0000 起的固定地址，并在其中放置 / 执行代码；
+      // 按参考平台映射 2 MiB（可执行），每个会话实例独立、初始为零。
+      start: PLATFORM_MEMORY_START,
+      size: PLATFORM_MEMORY_SIZE,
+      permissions: MEMORY_PERMISSION.ALL,
     },
   ];
   for (const region of regions) {

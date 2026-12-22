@@ -36,6 +36,7 @@
   - [ADR-0019](docs/adr/0019-online-app-store.md)：功能机系统模式在线应用商店：预置目录与在线安装流程
   - [ADR-0020](docs/adr/0020-real-ext-fake-network-and-pointer-reclaim.md)：真实扩展网络槽假装成功与字符串指针区回收
   - [ADR-0021](docs/adr/0021-feature-phone-home-toolbar-settings.md)：功能机主页、工具栏顺序与设置面板完善
+  - [ADR-0022](docs/adr/0022-real-ext-platform-memory-and-private-loader.md)：真实扩展平台内存、私有加载器 cacheSync 装载、堆 arena 隔离与故障现场保留
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界

@@ -125,7 +125,7 @@ function asLuaError(error: unknown): LuaError {
     return error as LuaError;
   }
   const message = error instanceof Error ? error.message : String(error);
-  return new LuaError(message);
+  return new LuaError(message, undefined, error);
 }
 
 export class LuaVm {

@@ -25,6 +25,7 @@
 | [ADR-0019](./0019-online-app-store.md) | 功能机系统模式在线应用商店：预置目录与在线安装流程 | 接受 |
 | [ADR-0020](./0020-real-ext-fake-network-and-pointer-reclaim.md) | 真实扩展网络槽假装成功与字符串指针区回收 | 接受 |
 | [ADR-0021](./0021-feature-phone-home-toolbar-settings.md) | 功能机主页、工具栏顺序与设置面板完善 | 接受 |
+| [ADR-0022](./0022-real-ext-platform-memory-and-private-loader.md) | 真实扩展平台内存、私有加载器 cacheSync 装载、堆 arena 隔离与故障现场保留 | 接受 |
 
 ## 写作约定
 

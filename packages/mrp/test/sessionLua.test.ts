@@ -102,6 +102,27 @@ function buildBusyExtension(): Uint8Array {
   return image;
 }
 
+/** 故障 helper：空指针解引用，用于验证真实扩展故障保留原始 PC / 寄存器现场。 */
+const FAULT_HELPER_WORDS = [
+  0xe92d_4010, // push {r4, lr}
+  0xe3a0_0000, // mov r0, #0
+  0xe590_0000, // ldr r0, [r0] -> UC_ERR_READ_UNMAPPED
+  0xe8bd_8010, // pop {r4, pc}
+];
+
+function buildFaultExtension(): Uint8Array {
+  const image = new Uint8Array(DRAW_EXT_IMAGE_SIZE);
+  const view = new DataView(image.buffer);
+  image.set(new TextEncoder().encode("MRPGCMAP"), 0);
+  DRAW_LOAD_ENTRY_WORDS.forEach((word, index) => {
+    view.setUint32(8 + index * 4, word, true);
+  });
+  FAULT_HELPER_WORDS.forEach((word, index) => {
+    view.setUint32(0x40 + index * 4, word, true);
+  });
+  return image;
+}
+
 function bytesAsLuaString(bytes: Uint8Array): string {
   let text = "";
   for (const byte of bytes) text += String.fromCharCode(byte);
@@ -198,6 +219,57 @@ describe("MrpSession：Lua / 真实 ABI 路径", () => {
       expect(session.fault?.kind).toBe("guest-fault");
       expect(session.fault?.message.length).toBeGreaterThan(0);
       expect(session.diagnostics().fault).toBe(session.fault);
+    } finally {
+      session.dispose();
+    }
+  });
+
+
+  it("真实 .ext 故障保留恢复寄存器前的 PC 与快照", async () => {
+    const extension = buildFaultExtension();
+    const startMr = encodeLuaChunk({
+      maxStackSize: 5,
+      constants: [
+        { type: "string", value: "_strCom" },
+        { type: "number", value: 800 },
+        { type: "string", value: bytesAsLuaString(extension) },
+        { type: "number", value: 0 },
+        { type: "number", value: 801 },
+        { type: "string", value: "start" },
+        { type: "number", value: 1 },
+      ],
+      code: [
+        encodeABx("GETGLOBAL", 0, 0),
+        encodeABx("LOADK", 1, 1),
+        encodeABx("LOADK", 2, 2),
+        encodeABx("LOADK", 3, 3),
+        encodeABC("CALL", 0, 4, 1),
+        encodeABx("GETGLOBAL", 0, 0),
+        encodeABx("LOADK", 1, 4),
+        encodeABx("LOADK", 2, 5),
+        encodeABx("LOADK", 3, 6),
+        encodeABC("CALL", 0, 4, 1),
+        encodeABC("RETURN", 0, 1, 0),
+      ],
+    });
+    const packageBytes = buildSyntheticPackage([
+      { name: "start.mr", data: startMr },
+      { name: "fault.ext", data: extension },
+    ]);
+    const session = await MrpSession.create({
+      packageBytes,
+      clock: { now: () => 0 },
+      frameInstructionBudget: 100_000,
+    });
+    try {
+      session.start();
+      expect(session.state).toBe("faulted");
+      const fault = session.fault;
+      expect(fault?.kind).toBe("guest-fault");
+      // fault.ext 被分配到 CODE_START (0x100000)，helper 位于 +0x40，故障在 ldr。
+      expect(fault?.pc).toBe(0x0010_0048);
+      expect(fault?.snapshot.pc).toBe(0x0010_0048);
+      expect(fault?.mode).toBe("arm");
     } finally {
       session.dispose();
     }

@@ -32,8 +32,8 @@ export type LuaFunction = LuaClosure | LuaNativeFunction;
 export class LuaError extends Error {
   readonly luaValue: LuaValue;
 
-  constructor(message: string, luaValue?: LuaValue) {
-    super(message);
+  constructor(message: string, luaValue?: LuaValue, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = "LuaError";
     this.luaValue = luaValue === undefined ? message : luaValue;
   }

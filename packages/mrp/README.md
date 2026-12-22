@@ -138,6 +138,12 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
   `budget` 故障（[ADR-0016](../../docs/adr/0016-startup-budget-and-real-ext-slot-table.md)）。
   真实 150 槽表已按参考固件更正 51–90 名称并登记网络 / 菜单等占位槽，`pnpm e2e:real`
   可加载并运行四个本地真实样本（PvZ、反恐特警2、超级魂斗罗、幻想三国）；
+- 真实扩展内存与平台兼容（[ADR-0022](../../docs/adr/0022-real-ext-platform-memory-and-private-loader.md)）：
+  堆区分为 host arena（6 MiB）与扩展 MRC 内存管理器 arena（2 MiB）互不重叠；
+  映射每实例独立、零初始化的 `0x4000_0000` 平台内存 2 MiB；`mr_platEx(1305)` 返回
+  盘符容量；slot 125 记录最近读到的 `MRPGCMAP` 镜像，slot 131 code 9（cacheSync）在
+  目标记录头已存在且正文为空时补齐 `+8` 之后的镜像；故障报告保留恢复寄存器前的现场。
+  本地样本 `490111_240x320_sanguo.mrp` 可启动并持续运行；
 - 兼容注意：ram 文件解压缓冲区预留尾部 padding；仅 `$` ram 文件路径把返回指针写到
   `filelen+4`；真实 `mr_free` 对缓冲区内部指针的释放采取忽略策略。这些措施不影响
   合成 `AbiBridge`；详见 ADR-0013；
