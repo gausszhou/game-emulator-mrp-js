@@ -37,6 +37,7 @@
   - [ADR-0020](docs/adr/0020-real-ext-fake-network-and-pointer-reclaim.md)：真实扩展网络槽假装成功与字符串指针区回收
   - [ADR-0021](docs/adr/0021-feature-phone-home-toolbar-settings.md)：功能机主页、工具栏顺序与设置面板完善
   - [ADR-0022](docs/adr/0022-real-ext-platform-memory-and-private-loader.md)：真实扩展平台内存、私有加载器 cacheSync 装载、堆 arena 隔离与故障现场保留
+  - [ADR-0023](docs/adr/0023-session-backend-unification.md)：会话执行后端统一、移除 Lua 路径空闲合成 runtime、显存与事件归活动后端
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界

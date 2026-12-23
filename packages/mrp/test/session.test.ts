@@ -204,7 +204,7 @@ describe("MrpSession：帧顺序与事件回调（阶段 5 验收）", () => {
       session.start();
       expect(session.state).toBe("running");
       // 主程序初始化阶段已调用 mr_clearScreen
-      expect(session.runtime.framebuffer.getPixel(0, 0)).toBe(0x001f);
+      expect(session.framebuffer.getPixel(0, 0)).toBe(0x001f);
       expect(readLog(session)).toEqual([]);
 
       // 帧 1：无到期定时器与输入
@@ -254,7 +254,7 @@ describe("MrpSession：帧顺序与事件回调（阶段 5 验收）", () => {
         result: 0,
       });
       expect(frame3.dirtyRegion).toEqual({ x: 3, y: 4, width: 1, height: 1 });
-      expect(session.runtime.framebuffer.getPixel(3, 4)).toBe(0xf800);
+      expect(session.framebuffer.getPixel(3, 4)).toBe(0xf800);
       expect(
         readUint32(
           session.bridge.cpu,
@@ -491,7 +491,7 @@ describe("MrpSession：预算中断、故障位置报告与退出", () => {
       expect(session.state).toBe("stopped");
       expect(session.exited).toBe(true);
       expect(session.exitCode).toBe(9);
-      expect(session.runtime.framebuffer.getPixel(1, 1)).toBe(0);
+      expect(session.framebuffer.getPixel(1, 1)).toBe(0);
       expect(session.bridge.recentCalls.at(-1)).toMatchObject({
         name: "mr_exit",
         result: 0,

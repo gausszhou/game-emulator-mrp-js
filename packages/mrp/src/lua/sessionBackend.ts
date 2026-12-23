@@ -7,21 +7,42 @@
  *
  * `MrpSession` 在包中存在 `start.mr` 且没有 `main.bin` / `main.ext` 时使用
  * 本后端：Lua 5.0 VM 执行 `start.mr`，`_strCom(800/801)` 驱动的真实 `.ext`
- * 由 `RealExtRuntime` 在自己的 Unicorn 实例中执行。当前后端只负责执行、
- * 定时器与诊断；真实扩展的图形/输入槽仍在补齐中。
+ * 由 `RealExtRuntime` 在自己的 Unicorn 实例中执行。显存、输入事件与故障现场
+ * 均归属于本后端（ADR-0023）；会话不再为 Lua 路径创建空闲合成 runtime。
  */
 
 import {
   VirtualFileSystem,
   type ApiCallRecord,
   type MrpPackage,
+  type RegisterSnapshot,
 } from "@gausszhou/mrp-core";
 import type { InputEvent } from "@gausszhou/mrp-pal";
 import {
+  VgaFrameBuffer,
+  type DirtyRegion,
+} from "@gausszhou/mrp-runtime";
+import {
+  captureSnapshotSafe,
+  createBudgetFault,
+  createGuestFault,
+  createInternalFault,
+  type BackendDiagnosticsData,
+  type BackendFrameOutcome,
+  type BackendFrameRequest,
+  type BackendStartOutcome,
+  type InputDispatchResult,
+  type LuaSessionDiagnostics,
+  type MrpSessionModules,
+  type SessionBackend,
+  type SessionFault,
+} from "../backend.ts";
+import {
   REAL_EXT_STUB_BASE,
+  RealExtBudgetError,
+  RealExtError,
   RealExtRuntime,
   realExtensionSlotName,
-  type RealExtFramebufferUpdate,
   type RealExtGlyphProvider,
   type RealExtRuntimeOptions,
   type RealSlotCallInfo,
@@ -31,7 +52,10 @@ import {
   type MythroadSysInfo,
 } from "./firmware.ts";
 import { createLuaVm } from "./stdlib.ts";
+import { LuaBudgetError } from "./value.ts";
 import type { LuaVm } from "./vm.ts";
+
+export type { LuaSessionDiagnostics } from "../backend.ts";
 
 export interface LuaSessionBackendOptions {
   readonly package: MrpPackage;
@@ -59,24 +83,6 @@ export interface LuaSessionBackendOptions {
    * 省略时新建一个仅本次会话有效、不持久化的 VFS。
    */
   readonly vfs?: VirtualFileSystem;
-}
-
-export interface LuaSessionDiagnostics {
-  readonly vmInstructions: number;
-  readonly extensionImageLoads: number;
-  readonly extensionGuestCalls: number;
-  readonly extensionTimerRunning: boolean;
-  readonly firmwareTimerRunning: boolean;
-  readonly printedOutput: readonly string[];
-  /** 真实扩展登记的 guest 字符串 / 文件指针占用字节数（诊断用）。 */
-  readonly registeredPointerBytes?: number;
-  readonly main: string;
-  readonly extensions: readonly string[];
-}
-
-export interface LuaSessionModules {
-  readonly main: string;
-  readonly extensions: readonly string[];
 }
 
 /** 合成输入码 → 真实 Mythroad 按键码。 */
@@ -152,7 +158,34 @@ function eventCodeOf(event: InputEvent): {
   }
 }
 
-export class LuaSessionBackend {
+/**
+ * 从异常链中找出真实 `.ext` 运行时在恢复保存寄存器之前抓取的现场。
+ *
+ * Lua VM 会把宿主错误包装成 `LuaError`，这里沿 `cause` 链找回原始
+ * `RealExtError`，避免故障报告使用已恢复的（通常是全零的）寄存器。
+ */
+function realExtFaultSnapshot(error: unknown): RegisterSnapshot | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && current !== null && current !== undefined; depth += 1) {
+    if (current instanceof RealExtError && current.snapshot !== undefined) {
+      return current.snapshot;
+    }
+    if (typeof current !== "object") break;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+interface LuaFrameOutcomeOptions {
+  readonly inputs: readonly InputDispatchResult[];
+  readonly dirtyRegion: DirtyRegion | undefined;
+  readonly firmwareTimer: boolean;
+  readonly extensionTimer: boolean;
+  readonly fault: SessionFault | undefined;
+  readonly exited: boolean;
+}
+
+export class LuaSessionBackend implements SessionBackend {
   readonly #clockBase: number;
   readonly #vm: LuaVm;
   readonly #firmware: MythroadFirmware;
@@ -162,6 +195,8 @@ export class LuaSessionBackend {
   readonly #instructionBudget: number;
   readonly #startupInstructionBudget: number;
   readonly #recentCalls: ApiCallRecord[] = [];
+  readonly #framebuffer: VgaFrameBuffer;
+  readonly #vfs: VirtualFileSystem;
   #disposed = false;
 
   private constructor(
@@ -174,6 +209,8 @@ export class LuaSessionBackend {
     firmware: MythroadFirmware,
     realExt: RealExtRuntime,
     recentCalls: ApiCallRecord[],
+    framebuffer: VgaFrameBuffer,
+    vfs: VirtualFileSystem,
   ) {
     this.#instructionBudget = instructionBudget;
     this.#startupInstructionBudget = startupInstructionBudget;
@@ -184,6 +221,8 @@ export class LuaSessionBackend {
     this.#firmware = firmware;
     this.#realExt = realExt;
     this.#recentCalls = recentCalls;
+    this.#framebuffer = framebuffer;
+    this.#vfs = vfs;
   }
 
   static async create(options: LuaSessionBackendOptions): Promise<LuaSessionBackend> {
@@ -297,6 +336,11 @@ export class LuaSessionBackend {
     };
     const realExt = await RealExtRuntime.create(realExtOptions);
     try {
+      // 唯一呈现帧缓冲绑定真实扩展自己的 Unicorn；不创建空闲合成 runtime。
+      const framebuffer = new VgaFrameBuffer(realExt.cpu, {
+        width: options.width,
+        height: options.height,
+      });
       const vm = createLuaVm({ instructionBudget: options.instructionBudget });
       const sysinfo: Partial<MythroadSysInfo> = {
         packname: packFilename,
@@ -323,6 +367,8 @@ export class LuaSessionBackend {
         firmware,
         realExt,
         recentCalls,
+        framebuffer,
+        vfs,
       );
     } catch (error) {
       realExt.close();
@@ -330,7 +376,15 @@ export class LuaSessionBackend {
     }
   }
 
-  get modules(): LuaSessionModules {
+  get framebuffer(): VgaFrameBuffer {
+    return this.#framebuffer;
+  }
+
+  get vfs(): VirtualFileSystem {
+    return this.#vfs;
+  }
+
+  get modules(): MrpSessionModules {
     return { main: "start.mr", extensions: this.#extensionNames };
   }
 
@@ -354,16 +408,16 @@ export class LuaSessionBackend {
     return this.#firmware.exited || this.#realExt.exited;
   }
 
+  get exitCode(): number | undefined {
+    return this.exited ? 0 : undefined;
+  }
+
   get started(): boolean {
     return this.#realExt.guestCalls > 0;
   }
 
   get printedOutput(): readonly string[] {
     return this.#realExt.printedOutput;
-  }
-
-  takeFramebufferUpdate(): RealExtFramebufferUpdate | undefined {
-    return this.#realExt.takeFramebufferUpdate();
   }
 
   get hasActiveExtension(): boolean {
@@ -376,7 +430,45 @@ export class LuaSessionBackend {
     return this.#realExt.dispatchEvent(mapped.type, mapped.param0, mapped.param1);
   }
 
-  diagnostics(): LuaSessionDiagnostics {
+  captureSnapshot(): RegisterSnapshot {
+    return captureSnapshotSafe(this.#realExt.cpu);
+  }
+
+  /** Lua / 真实扩展故障：保留恢复寄存器前的现场与预算分类。 */
+  faultFromError(error: unknown, instructionBudget: number): SessionFault {
+    const source = realExtFaultSnapshot(error);
+    const snapshot = source ?? this.captureSnapshot();
+    if (error instanceof LuaBudgetError || error instanceof RealExtBudgetError) {
+      const pc =
+        error instanceof RealExtBudgetError ? error.pc >>> 0 : snapshot.pc;
+      const message =
+        error instanceof RealExtBudgetError
+          ? error.message
+          : `${error.message}（预算 ${instructionBudget} 条指令）`;
+      return createBudgetFault(message, snapshot, pc, snapshot.mode);
+    }
+    return createGuestFault(
+      error instanceof Error ? error.message : String(error),
+      error instanceof Error ? error.name : "LUA_ERROR",
+      snapshot,
+    );
+  }
+
+  diagnostics(): BackendDiagnosticsData {
+    return {
+      recentCalls: this.#recentCalls,
+      heapLeaks: [],
+      timersPending:
+        (this.extensionTimerRunning ? 1 : 0) +
+        (this.firmwareTimerRunning ? 1 : 0),
+      sockets: [],
+      snapshot: this.captureSnapshot(),
+      guestCallStack: [],
+      lua: this.#luaDiagnostics(),
+    };
+  }
+
+  #luaDiagnostics(): LuaSessionDiagnostics {
     return {
       vmInstructions: this.#vm.instructionsExecuted,
       extensionImageLoads: this.#realExt.imageLoads,
@@ -390,15 +482,139 @@ export class LuaSessionBackend {
     };
   }
 
-  start(): void {
+  start(): BackendStartOutcome {
     // 启动阶段一次性初始化可能远高于帧回调预算；仅在该阶段放宽真实扩展
     // Guest 入口预算，进入帧循环后恢复。
     this.#realExt.setInstructionBudget(this.#startupInstructionBudget);
     try {
       this.#vm.execute(this.#startMr, [], this.#startupInstructionBudget);
+    } catch (error) {
+      if (this.exited) return { stopped: true, fault: undefined };
+      return {
+        stopped: false,
+        fault: this.faultFromError(error, this.#startupInstructionBudget),
+      };
     } finally {
       this.#realExt.setInstructionBudget(this.#instructionBudget);
     }
+    if (this.exited) return { stopped: true, fault: undefined };
+    this.#syncFramebuffer();
+    // 初始化阶段的绘制提交不计入第一帧的脏区。
+    this.#framebuffer.takeCommittedRegion();
+    return { stopped: false, fault: undefined };
+  }
+
+  step(request: BackendFrameRequest): BackendFrameOutcome {
+    const batch = request.takeInputs();
+    const pending = batch.events;
+    const inputs: InputDispatchResult[] = [];
+    let firmwareTimer = false;
+    let extensionTimer = false;
+    let fault: SessionFault | undefined;
+    if (batch.error !== undefined) {
+      fault = createInternalFault(batch.error, this.captureSnapshot());
+      const dirtyRegion = this.#syncFramebuffer();
+      return this.#frameOutcome({
+        inputs,
+        dirtyRegion,
+        firmwareTimer,
+        extensionTimer,
+        fault,
+        exited: this.exited,
+      });
+    }
+    try {
+      const result = this.poll(request.timestamp);
+      firmwareTimer = result.firmwareTimer;
+      extensionTimer = result.extensionTimer;
+    } catch (error) {
+      if (this.exited) {
+        for (const event of pending) inputs.push({ event, outcome: null });
+        const dirtyRegion = this.#syncFramebuffer();
+        return this.#frameOutcome({
+          inputs,
+          dirtyRegion,
+          firmwareTimer,
+          extensionTimer,
+          fault: undefined,
+          exited: true,
+        });
+      }
+      fault = this.faultFromError(error, request.instructionBudget);
+      for (const event of pending) inputs.push({ event, outcome: null });
+      const dirtyRegion = this.#syncFramebuffer();
+      return this.#frameOutcome({
+        inputs,
+        dirtyRegion,
+        firmwareTimer,
+        extensionTimer,
+        fault,
+        exited: this.exited,
+      });
+    }
+    for (let index = 0; index < pending.length; index += 1) {
+      const event = pending[index]!;
+      try {
+        const call = this.dispatchInput(event);
+        inputs.push({
+          event,
+          outcome:
+            call === null
+              ? null
+              : { status: "completed", result: call.returnValue >>> 0 },
+        });
+      } catch (error) {
+        inputs.push({ event, outcome: null });
+        if (!this.exited) {
+          fault = this.faultFromError(error, request.instructionBudget);
+        }
+        for (let rest = index + 1; rest < pending.length; rest += 1) {
+          inputs.push({ event: pending[rest]!, outcome: null });
+        }
+        break;
+      }
+    }
+    const dirtyRegion = this.#syncFramebuffer();
+    return this.#frameOutcome({
+      inputs,
+      dirtyRegion,
+      firmwareTimer,
+      extensionTimer,
+      fault,
+      exited: this.exited,
+    });
+  }
+
+  #frameOutcome(options: LuaFrameOutcomeOptions): BackendFrameOutcome {
+    return {
+      timers: [],
+      inputs: options.inputs,
+      queuedEvents: [],
+      networkPolled: false,
+      networkEvents: [],
+      dirtyRegion: options.dirtyRegion,
+      audioBytes: 0,
+      extensionTimerFired: options.extensionTimer,
+      firmwareTimerFired: options.firmwareTimer,
+      fault: options.fault,
+      exited: options.exited,
+    };
+  }
+
+  /** 把真实扩展的显存改动同步进后端唯一的呈现帧缓冲，并提交本帧脏区。 */
+  #syncFramebuffer(): DirtyRegion | undefined {
+    const update = this.#realExt.takeFramebufferUpdate();
+    if (update === undefined) return undefined;
+    const framebuffer = this.#framebuffer;
+    framebuffer.blitRgb565(
+      update.x,
+      update.y,
+      update.width,
+      update.height,
+      update.pixels,
+    );
+    framebuffer.flush();
+    return framebuffer.takeCommittedRegion();
   }
 
   poll(now: number): { readonly firmwareTimer: boolean; readonly extensionTimer: boolean } {

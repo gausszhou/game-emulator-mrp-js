@@ -11,7 +11,7 @@
  *
  * 说明：
  *   - 用固定步长 16.67ms 的假时钟逐帧 `step()`，测量每帧 `step` 墙钟耗时；
- *   - 包装 `runtime.framebuffer.flush` 统计显存回写耗时（每次 flush 的累计）；
+ *   - 包装 `session.framebuffer.flush` 统计显存回写耗时（每次 flush 的累计）；
  *   - 记录 Node `process.memoryUsage()` 与追踪器 / 诊断计数；
  *   - 需要先 `pnpm build` 生成 packages/mrp/dist。
  */
@@ -68,7 +68,7 @@ if (file === undefined) {
 
     let flushMs = 0;
     let flushCalls = 0;
-    const framebuffer = session.runtime.framebuffer;
+    const framebuffer = session.framebuffer;
     const originalFlush = framebuffer.flush.bind(framebuffer);
     framebuffer.flush = (...flushArgs) => {
       const startedAt = performance.now();
@@ -103,8 +103,8 @@ if (file === undefined) {
     const result = {
       file,
       bytes: bytes.length,
-      main: session.loader.main?.name ?? null,
-      extensions: session.loader.extensions.map((extension) => extension.name),
+      main: session.modules.main ?? null,
+      extensions: [...session.modules.extensions],
       state: session.state,
       frames: session.frameCount,
       requestedFrames: maxFrames,

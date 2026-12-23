@@ -31,7 +31,7 @@ describe("性能基线样本 bench.mrp", () => {
       expect(session.state).toBe("running");
       expect(session.loader.main?.name).toBe("main.bin");
       expect(session.diagnostics().timersPending).toBe(1);
-      expect(session.runtime.framebuffer.getPixel(10, 0)).toBe(0);
+      expect(session.framebuffer.getPixel(10, 0)).toBe(0);
 
       const first = session.step(16.67);
       expect(first.timers).toHaveLength(1);
@@ -45,11 +45,11 @@ describe("性能基线样本 bench.mrp", () => {
         width: 240,
         height: 90,
       });
-      expect(session.runtime.framebuffer.getPixel(10, 0)).toBe(0xf800);
-      expect(session.runtime.framebuffer.getPixel(10, 1)).toBe(0xf800);
-      expect(session.runtime.framebuffer.getPixel(10, 2)).toBe(0);
-      expect(session.runtime.framebuffer.getPixel(10, 8)).toBe(0xffe0);
-      expect(session.runtime.framebuffer.getPixel(10, 88)).toBe(0x0010);
+      expect(session.framebuffer.getPixel(10, 0)).toBe(0xf800);
+      expect(session.framebuffer.getPixel(10, 1)).toBe(0xf800);
+      expect(session.framebuffer.getPixel(10, 2)).toBe(0);
+      expect(session.framebuffer.getPixel(10, 8)).toBe(0xffe0);
+      expect(session.framebuffer.getPixel(10, 88)).toBe(0x0010);
       const trace = session.diagnostics().apiTrace;
       expect(trace.unknownCalls).toBe(0);
       expect(

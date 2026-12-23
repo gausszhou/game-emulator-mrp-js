@@ -174,6 +174,50 @@ describe("MrpSession：Lua / 真实 ABI 路径", () => {
     }
   });
 
+  it("Lua 路径不创建空闲合成 runtime，帧缓冲与 VFS 由活动后端统一暴露", async () => {
+    const packageBytes = startPackage([encodeABC("RETURN", 0, 1, 0)]);
+    const vfs = new VirtualFileSystem();
+    let polled = false;
+    const inputSource = {
+      poll() {
+        if (polled) return [];
+        polled = true;
+        return [{ kind: "pointermove" as const, x: 1, y: 2 }];
+      },
+    };
+    const session = await MrpSession.create({
+      packageBytes,
+      clock: { now: () => 0 },
+      frameInstructionBudget: 100_000,
+      vfs,
+      inputSource,
+    });
+    try {
+      expect(session.state).toBe("ready");
+      expect(session.framebuffer.width).toBe(240);
+      expect(session.framebuffer.height).toBe(320);
+      expect(session.vfs).toBe(vfs);
+      expect(() => session.bridge).toThrow(/合成 AbiBridge/);
+      expect(() => session.runtime).toThrow(/合成 MrpRuntime/);
+      expect(() => session.loader).toThrow(/合成 MrpModuleLoader/);
+      expect(session.diagnostics().lua).toMatchObject({
+        main: "start.mr",
+        extensions: [],
+      });
+      session.start();
+      expect(session.state).toBe("running");
+      const frame = session.step(16);
+      expect(frame.fault).toBeUndefined();
+      expect(frame.inputs.map((entry) => entry.event)).toEqual([
+        { kind: "pointermove", x: 1, y: 2 },
+      ]);
+      expect(frame.inputs[0]?.outcome).toBeNull();
+      expect(session.framebuffer.getPixel(0, 0)).toBe(0);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it("start.mr 调用 Exit 时进入 stopped，而不是 faulted", async () => {
     const packageBytes = startPackage(
       [
@@ -316,7 +360,7 @@ describe("MrpSession：Lua / 真实 ABI 路径", () => {
       expect(session.diagnostics().lua).toMatchObject({
         extensionImageLoads: 1,
       });
-      expect(session.runtime.framebuffer.getPixel(10, 20)).toBe(0);
+      expect(session.framebuffer.getPixel(10, 20)).toBe(0);
 
       now += 16;
       const idleFrame = session.step(now);
@@ -346,7 +390,7 @@ describe("MrpSession：Lua / 真实 ABI 路径", () => {
         width: 1,
         height: 1,
       });
-      expect(session.runtime.framebuffer.getPixel(10, 20)).toBe(0xf800);
+      expect(session.framebuffer.getPixel(10, 20)).toBe(0xf800);
     } finally {
       session.dispose();
     }
@@ -454,7 +498,7 @@ describe("MrpSession：Lua / 真实 ABI 路径", () => {
       session.start();
       expect(session.state).toBe("running");
       expect(session.fault).toBeUndefined();
-      expect(session.runtime.vfs).toBe(vfs);
+      expect(session.vfs).toBe(vfs);
       const expected = new TextEncoder().encode("hello");
       expect(vfs.readFile("/saves/slot1.dat")).toEqual(expected);
       expect(storage.files.get("/saves/slot1.dat")).toEqual(expected);

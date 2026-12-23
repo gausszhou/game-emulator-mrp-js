@@ -1,5 +1,8 @@
 # 真实 `.ext` 图形 / 输入桥接与 Web 字形提供者
 
+> 后续修订：本文中 Lua 路径保留空闲合成 `AbiBridge` / `MrpRuntime` 作为真实显存
+> 呈现镜像的过渡决定已由 [ADR-0023](./0023-session-backend-unification.md) 修订。
+
 ## Status
 
 accepted（扩展 [ADR-0013](./0013-real-ext-abi-runtime.md)；真实图形 / 输入槽、真实显存到 Web

@@ -48,7 +48,7 @@ export interface SessionWorkerHostOptions {
 }
 
 function pixelsOf(session: MrpSession): PixelsPayload {
-  const framebuffer = session.runtime.framebuffer;
+  const framebuffer = session.framebuffer;
   const rgba = framebuffer.toRgba();
   // 复制到独立 ArrayBuffer 以便 transfer（不占用/脱离原帧数据）
   const copy = new Uint8ClampedArray(rgba.length);
@@ -242,8 +242,8 @@ export class SessionWorkerHost {
     });
     this.#session = session;
     const info: LoadedInfo = {
-      width: session.runtime.framebuffer.width,
-      height: session.runtime.framebuffer.height,
+      width: session.framebuffer.width,
+      height: session.framebuffer.height,
       mainName: session.modules.main ?? null,
       extensions: [...session.modules.extensions],
     };

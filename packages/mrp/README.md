@@ -49,7 +49,14 @@ ready ──start()──▶ running ──pause()──▶ paused
 | `enqueueInput(...events)` | 把输入事件排入下一帧（先于 `InputSource.poll()` 派发） |
 | `diagnostics()` | 状态、帧号、退出码、最近 API 调用、堆泄漏、定时器数、Socket、寄存器快照、疑似调用栈（合成路径）、故障、`modules`；Lua 路径额外提供 `lua`（VM 指令数、真实扩展加载 / 调用 / 定时器统计与扩展输出） |
 | `modules`（getter） | 当前主程序与扩展模块列表；合成路径来自加载器，Lua 路径为主程序 `start.mr` 与包内 `.ext` |
-| `dispose()` | 释放运行时、关闭桥接器并关闭真实 `.ext` CPU（幂等） |
+| `framebuffer`（getter） | 当前活动后端的呈现帧缓冲（`VgaFrameBuffer`）；合成路径绑定 AbiBridge CPU，Lua 路径绑定真实 `.ext` CPU，Web 宿主从这里取帧 |
+| `vfs`（getter） | 当前会话共享的 `VirtualFileSystem`；两条路径使用同一实例 |
+| `dispose()` | 释放活动后端（运行时 / 桥接器 / 真实 `.ext` CPU，幂等） |
+
+`bridge` / `runtime` / `loader` 仅表示合成 ARM 路径内部对象；Lua / 真实 ABI 路径不创建
+空闲合成 `AbiBridge` / `MrpRuntime` / `MrpModuleLoader`（见
+[ADR-0023](../../docs/adr/0023-session-backend-unification.md)），访问这些 getter 会抛出
+说明性错误。
 
 每帧固定顺序（合成 ARM 路径，详见 [ADR-0006](../../docs/adr/0006-session-loop-and-input-events.md)）：
 
@@ -60,13 +67,15 @@ ready ──start()──▶ running ──pause()──▶ paused
 5. 显存提交（`framebuffer.flush()` + `takeCommittedRegion()` → `frame.dirtyRegion`）
 6. 音频刷新（`runtime.flushAudio()` → `frame.audioBytes`）
 
-Lua / 真实 ABI 路径沿用相同的生命周期与帧计数。`step()` 轮询 Lua 固件定时器与真实扩展
-定时器（PvZ 的 40ms 游戏循环由后者驱动），并把输入事件映射为 Mythroad 事件派发给真实
-扩展；真实图形槽写入 `FRAMEBUFFER_START` 后，`step()` / `start()` 会把脏区镜像到会话
-`runtime.framebuffer`，因此 `frame.dirtyRegion` 与 Web / Worker 帧像素现在来自真实显存。
-音频 / 网络槽与 `_mr_c_internal_table` 的 Lua C API 仍待补；合成 runtime 目前作为真实
-显存的呈现镜像保留。传入带 `SandboxStorage` 的 `vfs` 时，真实文件槽与 Lua 文件库
-共用它并写穿持久化，因此存档可跨会话保留；省略时使用仅本次会话有效的内存 VFS。
+Lua / 真实 ABI 路径沿用相同的生命周期与帧计数，但由 `LuaSessionBackend` 执行：
+`step()` 轮询 Lua 固件定时器与真实扩展定时器（PvZ 的 40ms 游戏循环由后者驱动），并把
+输入事件映射为 Mythroad 事件派发给真实扩展；真实图形槽写入 `FRAMEBUFFER_START` 后，
+`step()` / `start()` 会把脏区同步到绑定 `RealExtRuntime.cpu` 的唯一会话帧缓冲
+`session.framebuffer`，因此 `frame.dirtyRegion` 与 Web / Worker 帧像素来自真实显存，
+且每个 Lua 会话不再额外创建空闲合成 runtime（[ADR-0023](../../docs/adr/0023-session-backend-unification.md)）。
+音频 / 网络槽与 `_mr_c_internal_table` 的 Lua C API 仍待补。传入带 `SandboxStorage`
+的 `vfs` 时，真实文件槽与 Lua 文件库共用它并写穿持久化，因此存档可跨会话保留；省略时
+使用仅本次会话有效的内存 VFS。
 
 ## 输入事件映射
 

@@ -45,7 +45,7 @@ describe("浏览器演示样本 hello.mrp", () => {
       session.start();
       expect(session.state).toBe("running");
 
-      const fb = session.runtime.framebuffer;
+      const fb = session.framebuffer;
       expect(fb.width).toBe(240);
       expect(fb.height).toBe(320);
       expect(fb.getPixel(0, 0)).toBe(0x001f); // 蓝色背景

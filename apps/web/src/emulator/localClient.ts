@@ -33,7 +33,7 @@ import type {
 import { createCanvasGlyphProvider } from "./glyphProvider.ts";
 
 function pixelsOf(session: MrpSession): PixelsPayload {
-  const framebuffer = session.runtime.framebuffer;
+  const framebuffer = session.framebuffer;
   const rgba = framebuffer.toRgba();
   const copy = new Uint8ClampedArray(rgba.length);
   copy.set(rgba);
@@ -132,8 +132,8 @@ export class LocalEmulatorClient implements EmulatorClient {
     const state = stateInfoOf(session);
     this.#callbacks.onState?.(state);
     return {
-      width: session.runtime.framebuffer.width,
-      height: session.runtime.framebuffer.height,
+      width: session.framebuffer.width,
+      height: session.framebuffer.height,
       mainName: session.modules.main ?? null,
       extensions: [...session.modules.extensions],
       state: state.state,

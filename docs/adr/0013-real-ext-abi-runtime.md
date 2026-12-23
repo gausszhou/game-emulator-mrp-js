@@ -5,6 +5,8 @@
 > 当时边界，音频 / 网络 / Lua C API 内部表等缺口仍沿用本文记录。
 > 真实扩展的 host / 扩展双堆 arena、平台内存、私有加载器 cacheSync 装载与故障
 > 现场保留已由 [ADR-0022](./0022-real-ext-platform-memory-and-private-loader.md) 修订。
+> 会话层保留空闲合成 `AbiBridge` / `MrpRuntime` 作为真实显存呈现镜像的过渡决定
+> 已由 [ADR-0023](./0023-session-backend-unification.md) 修订（Lua 路径不再创建空闲合成 runtime）。
 
 ## Status
 

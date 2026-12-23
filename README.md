@@ -34,7 +34,7 @@
 > （[ADR-0016](./docs/adr/0016-startup-budget-and-real-ext-slot-table.md)）；追加的本地样本
 > `490111_240x320_sanguo.mrp` 在补齐 `mr_platEx(1305)`、平台内存、host / 扩展双堆 arena
 > 与私有加载器 cacheSync 装载后可启动并持续运行（[ADR-0022](./docs/adr/0022-real-ext-platform-memory-and-private-loader.md)）；
-> 真实音频 / 网络能力、宿主 UI 槽、内部表 Lua C API 与证书校验等仍未补齐；阶段 8 保持部分完成，
+> 会话执行后端已按 [ADR-0023](./docs/adr/0023-session-backend-unification.md) 统一，Lua 路径不再创建空闲合成 runtime 且只保留一个 Unicorn 实例；真实音频 / 网络能力、宿主 UI 槽、内部表 Lua C API 与证书校验等仍未补齐；阶段 8 保持部分完成，
 > 验收缺口见 [ROADMAP.md](./ROADMAP.md) 与
 > [COMPATIBILITY.md](./COMPATIBILITY.md)。
 >

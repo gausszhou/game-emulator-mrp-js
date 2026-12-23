@@ -155,7 +155,7 @@ try {
     frameTimestamps.push(performance.now() - frameStartedAt);
   }
   if (press !== undefined) {
-    const beforePixels = session.runtime.framebuffer.snapshotBytes();
+    const beforePixels = session.framebuffer.snapshotBytes();
     const beforeCalls =
       session.diagnostics().lua?.extensionGuestCalls ?? 0;
     const beforeHash = createHash("sha256").update(beforePixels).digest("hex");
@@ -178,7 +178,7 @@ try {
       if (frame.dirtyRegion !== undefined) dirtyFrames += 1;
     }
     const afterHash = createHash("sha256")
-      .update(session.runtime.framebuffer.snapshotBytes())
+      .update(session.framebuffer.snapshotBytes())
       .digest("hex");
     report.interaction = {
       press,

@@ -216,7 +216,7 @@ pnpm e2e:real --frames 120 --press 112 --post-frames 360  # 追加软键输入�
   （`scripts/profile-mrp.mjs`，需先 `pnpm build`）；
 - 假时钟固定帧间隔 16.67ms，逐帧 `session.step()`，用 `performance.now()` 测量：
   - `perFrame.stepMs`：每帧 `step` 墙钟耗时（含定时器、绘制 API、显存提交、音频刷新）；
-  - `perFrame.framebufferFlushMs`：包装 `runtime.framebuffer.flush` 统计的显存回写耗时；
+  - `perFrame.framebufferFlushMs`：包装 `session.framebuffer.flush` 统计的显存回写耗时；
   - `memory`：`process.memoryUsage()`（heapUsed / rss / external）；
   - `diagnostics.trace`：API 黑盒追踪汇总；
 - 基准样本：`tests/fixtures/bench.mrp`（`pnpm bench:mrp` 生成）——主程序注册 16ms 周期

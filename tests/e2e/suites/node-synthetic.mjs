@@ -55,7 +55,7 @@ export default {
       ctx.check("会话主程序为 main.bin", session.loader.main?.name === "main.bin");
       session.start();
       ctx.check("启动后进入 running", session.state === "running");
-      const fb = session.runtime.framebuffer;
+      const fb = session.framebuffer;
       ctx.check("初始背景为蓝色", fb.getPixel(0, 0) === 0x001f);
       ctx.check("初始红色块已绘制", fb.getPixel(25, 25) === 0xf800);
 

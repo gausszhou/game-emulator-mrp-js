@@ -5,21 +5,25 @@
  *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
  * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
  *
- * `MrpSession` 把 MRP 包、模块加载器、`MrpRuntime` 与 `AbiBridge` 装配成
- * 可逐帧推进的会话：
- *   - 生命周期：ready → running ⇄ paused → stopped / faulted；
- *   - `start()` 运行主程序初始化并进入 running；`step(now?)` 推进一步帧；
- *   - 每帧顺序：① 到期定时器回调 → ② 轮询网络状态（宿主 `networkPoller`，再派发网络事件）
- *     → ③ 采集 / 派发输入事件 → ④ 派发重入排队事件（有上限）→ ⑤ 提交显存
- *     脏区 → ⑥ 刷新音频缓冲；
- *   - 所有 Guest 回调通过 `AbiBridge.invokeGuest` 的重入纪律执行（同一时刻只
- *     一层重入，其余排队）；每次 Guest 入口受 `frameInstructionBudget` 限制；
- *   - 死循环 / 访存异常 / 回调预算耗尽会被捕获为 `SessionFault`（含 PC、模式
- *     与寄存器快照），会话进入 `faulted`，不会卡住宿主；
- *   - `startDriving()` 通过可注入的 `FrameScheduler`（浏览器端为
- *     `requestAnimationFrame`）驱动逐帧 `step()`；无头测试可手动 `step`。
+ * `MrpSession` 负责会话生命周期（ready → running ⇄ paused → stopped / faulted）、
+ * 帧调度、输入队列与宿主适配；具体执行、显存提交与事件派发委托给活动的
+ * `SessionBackend`（ADR-0023）：
+ *   - 合成 ARM 路径：`ArmSessionBackend`（AbiBridge + MrpRuntime）；
+ *   - Lua / 真实 `.ext` 路径：`LuaSessionBackend`（Lua VM + RealExtRuntime）。
+ * 两条路径共享 `session.framebuffer` / `session.vfs` / `session.modules` /
+ * `session.diagnostics()`，Lua 路径不再创建空闲合成 runtime。
  */
 
+import {
+  VirtualFileSystem,
+  parseMrp,
+  type AbiBridge,
+  type ApiCallRecord,
+  type MrpModuleLoader,
+  type MrpPackage,
+  type QueuedGuestCallOutcome,
+  type RegisterSnapshot,
+} from "@gausszhou/mrp-core";
 import type {
   AudioSink,
   Clock,
@@ -27,86 +31,39 @@ import type {
   InputEvent,
   InputSource,
 } from "@gausszhou/mrp-pal";
-import {
-  AbiBridge,
-  CODE_END,
-  CODE_START,
-  GuestFaultError,
-  STACK_TOP,
-  UnknownApiError,
-  captureRegisterSnapshot,
-  parseMrp,
-  MrpModuleLoader,
-  VirtualFileSystem,
-  type ApiCallRecord,
-  type ArmMode,
-  type GuestInvocationResult,
-  type MrpPackage,
-  type QueuedGuestCallOutcome,
-  type RegisterSnapshot,
-  type UnicornCpu,
-} from "@gausszhou/mrp-core";
-import {
+import type {
+  BitmapFont,
+  DirtyRegion,
+  GlyphResolver,
+  HeapBlockInfo,
   MrpRuntime,
-  type BitmapFont,
-  type DirtyRegion,
-  type GlyphResolver,
-  type HeapBlockInfo,
-  type NetworkDriver,
-  type SocketSnapshot,
-  type TimerDispatchResult,
-  type NetworkEvent,
+  NetworkDriver,
+  NetworkEvent,
+  SocketSnapshot,
+  TimerDispatchResult,
+  VgaFrameBuffer,
 } from "@gausszhou/mrp-runtime";
 import { ApiTracer, type ApiTraceReport } from "./apiTracer.ts";
-import { LuaBudgetError } from "./lua/value.ts";
-import { LuaSessionBackend, type LuaSessionDiagnostics } from "./lua/sessionBackend.ts";
+import { ArmSessionBackend } from "./armSessionBackend.ts";
 import {
-  RealExtBudgetError,
-  RealExtError,
-  type RealExtGlyphProvider,
-} from "./realExt.ts";
+  createInternalFault,
+  type BackendFrameOutcome,
+  type BackendInputBatch,
+  type BackendStartOutcome,
+  type InputDispatchResult,
+  type LuaSessionDiagnostics,
+  type MrpSessionModules,
+  type SessionBackend,
+  type SessionFault,
+} from "./backend.ts";
+import { LuaSessionBackend } from "./lua/sessionBackend.ts";
+import type { RealExtGlyphProvider } from "./realExt.ts";
+
+export * from "./backend.ts";
+export * from "./armProtocol.ts";
 
 /** 会话状态机。 */
 export type SessionState = "ready" | "running" | "paused" | "stopped" | "faulted";
-
-/** 输入事件映射到 Guest 事件回调 `R0=eventCode, R1=p1, R2=p2` 的约定。 */
-export const MRP_INPUT_EVENT = {
-  KEY_DOWN: 1,
-  KEY_UP: 2,
-  POINTER_DOWN: 3,
-  POINTER_UP: 4,
-  POINTER_MOVE: 5,
-} as const;
-
-/**
- * 网络事件回调的事件码（合成 v1 约定）。
- *
- * 回调参数：`R0 = MRP_NETWORK_EVENT (6)`、`R1 = socketId`、
- * `R2 = NETWORK_EVENT_KIND`（1=CONNECTED、2=DATA、3=DISCONNECTED、4=ERROR）。
- * Guest 可在回调中调用 `mr_getSocketState` / `mr_getSocketError` / `mr_recv`
- * 查询状态并读取数据。
- */
-export const MRP_NETWORK_EVENT = 6;
-
-export interface InputDispatchResult {
-  readonly event: InputEvent;
-  /** Guest 事件回调结果；未注册回调时为 `null`。 */
-  readonly outcome: GuestInvocationResult | null;
-}
-
-export type SessionFaultKind = "guest-fault" | "budget" | "internal";
-
-/** 会话级故障报告（含位置）。 */
-export interface SessionFault {
-  readonly kind: SessionFaultKind;
-  readonly message: string;
-  /** 异常类别，例如 `UC_ERR_READ_UNMAPPED` / `MRP_ERR_BUDGET` / `UNKNOWN_API`。 */
-  readonly codeName: string;
-  /** 故障位置（偶数指令地址）。 */
-  readonly pc: number;
-  readonly mode?: ArmMode;
-  readonly snapshot: RegisterSnapshot;
-}
 
 export interface MrpFrameResult {
   /** 从 1 开始的帧号。 */
@@ -132,12 +89,6 @@ export interface MrpFrameResult {
   readonly extensionTimerFired?: boolean;
   /** Lua / 真实 ABI 路径：本帧是否触发 Lua 固件定时器。 */
   readonly firmwareTimerFired?: boolean;
-}
-
-/** 会话当前主程序与扩展模块信息；两条路径共用。 */
-export interface MrpSessionModules {
-  readonly main: string | undefined;
-  readonly extensions: readonly string[];
 }
 
 export interface SessionDiagnostics {
@@ -209,12 +160,6 @@ const DEFAULT_MAX_EVENTS_PER_FRAME = 256;
 const DEFAULT_DIAGNOSTICS_LIMIT = 50;
 const DEFAULT_DRIVE_INTERVAL_MS = 16;
 const MAX_INPUT_COORDINATE = 0xffff_ffff;
-const STACK_SCAN_WORDS = 64;
-const MAX_CALL_STACK_ENTRIES = 8;
-
-function toHex(value: number): string {
-  return `0x${(value >>> 0).toString(16).padStart(8, "0")}`;
-}
 
 /** 无注入时的单调时钟（优先 `performance.now()`，否则 `Date.now()`）。 */
 function createDefaultClock(): Clock {
@@ -296,117 +241,6 @@ function validateInputEvent(event: InputEvent): InputEvent {
   };
 }
 
-/**
- * 从当前 SP 向上扫描最多 64 个栈字，收集落在代码区（含 Thumb 低位语义）的
- * 候选返回地址，作为「疑似调用栈」诊断信息（启发式，不保证完整帧链）。
- */
-function scanGuestCallStack(cpu: UnicornCpu, sp: number): number[] {
-  if (!Number.isInteger(sp) || sp < 0 || sp >= STACK_TOP) return [];
-  const length = Math.min(STACK_SCAN_WORDS * 4, STACK_TOP - sp);
-  if (length < 4) return [];
-  try {
-    const bytes = cpu.readMemory(sp, length);
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const addresses: number[] = [];
-    for (let offset = 0; offset + 4 <= bytes.length; offset += 4) {
-      const normalized = view.getUint32(offset, true) & ~1;
-      if (
-        normalized >= CODE_START &&
-        normalized <= CODE_END &&
-        !addresses.includes(normalized)
-      ) {
-        addresses.push(normalized);
-        if (addresses.length >= MAX_CALL_STACK_ENTRIES) break;
-      }
-    }
-    return addresses;
-  } catch {
-    return [];
-  }
-}
-
-/** 把输入事件编码为 Guest 事件回调参数 `(eventCode, p1, p2)`。 */
-export function encodeInputEvent(event: InputEvent): {
-  readonly eventCode: number;
-  readonly p1: number;
-  readonly p2: number;
-} {
-  switch (event.kind) {
-    case "keydown":
-      return {
-        eventCode: MRP_INPUT_EVENT.KEY_DOWN,
-        p1: (event.code ?? 0) >>> 0,
-        p2: 0,
-      };
-    case "keyup":
-      return {
-        eventCode: MRP_INPUT_EVENT.KEY_UP,
-        p1: (event.code ?? 0) >>> 0,
-        p2: 0,
-      };
-    case "pointerdown":
-      return {
-        eventCode: MRP_INPUT_EVENT.POINTER_DOWN,
-        p1: (event.x ?? 0) >>> 0,
-        p2: (event.y ?? 0) >>> 0,
-      };
-    case "pointerup":
-      return {
-        eventCode: MRP_INPUT_EVENT.POINTER_UP,
-        p1: (event.x ?? 0) >>> 0,
-        p2: (event.y ?? 0) >>> 0,
-      };
-    case "pointermove":
-      return {
-        eventCode: MRP_INPUT_EVENT.POINTER_MOVE,
-        p1: (event.x ?? 0) >>> 0,
-        p2: (event.y ?? 0) >>> 0,
-      };
-  }
-}
-
-/**
- * 从异常链中找出真实 `.ext` 运行时在恢复保存寄存器之前抓取的现场。
- *
- * Lua VM 会把宿主错误包装成 `LuaError`，这里沿 `cause` 链找回原始
- * `RealExtError`，避免故障报告使用已恢复的（通常是全零的）寄存器。
- */
-function realExtFaultSnapshot(error: unknown): RegisterSnapshot | undefined {
-  let current: unknown = error;
-  for (let depth = 0; depth < 8 && current !== null && current !== undefined; depth += 1) {
-    if (current instanceof RealExtError && current.snapshot !== undefined) {
-      return current.snapshot;
-    }
-    if (typeof current !== "object") break;
-    current = (current as { cause?: unknown }).cause;
-  }
-  return undefined;
-}
-
-function emptyRegisterSnapshot(): RegisterSnapshot {
-  return {
-    r0: 0,
-    r1: 0,
-    r2: 0,
-    r3: 0,
-    r4: 0,
-    r5: 0,
-    r6: 0,
-    r7: 0,
-    r8: 0,
-    r9: 0,
-    r10: 0,
-    r11: 0,
-    r12: 0,
-    sp: 0,
-    lr: 0,
-    pc: 0,
-    cpsr: 0,
-    mode: "arm",
-    thumb: false,
-  };
-}
-
 function isLuaStartPackage(pkg: MrpPackage): boolean {
   let hasStartMr = false;
   let hasArmMain = false;
@@ -419,22 +253,19 @@ function isLuaStartPackage(pkg: MrpPackage): boolean {
 }
 
 export class MrpSession {
-  readonly bridge: AbiBridge;
-  readonly runtime: MrpRuntime;
   readonly package: MrpPackage;
-  readonly loader: MrpModuleLoader;
   readonly clock: Clock;
   /** 常驻 API 黑盒追踪器（按调用聚合，有界内存）。 */
   readonly tracer: ApiTracer;
 
+  readonly #backend: SessionBackend;
+  readonly #arm: ArmSessionBackend | undefined;
   readonly #scheduler: FrameScheduler;
   readonly #inputSource: InputSource | undefined;
-  readonly #networkPoller: (() => void) | undefined;
   readonly #frameInstructionBudget: number;
   readonly #maxEventsPerFrame: number;
   readonly #onFrame: ((frame: MrpFrameResult) => void) | undefined;
   readonly #autoDrive: boolean;
-  readonly #lua: LuaSessionBackend | undefined;
 
   #state: SessionState = "ready";
   #fault: SessionFault | undefined;
@@ -451,50 +282,29 @@ export class MrpSession {
   private constructor(
     options: MrpSessionOptions,
     packageValue: MrpPackage,
-    bridge: AbiBridge,
-    runtime: MrpRuntime,
-    loader: MrpModuleLoader,
+    backend: SessionBackend,
+    arm: ArmSessionBackend | undefined,
     clock: Clock,
     tracer: ApiTracer,
-    lua: LuaSessionBackend | undefined,
+    frameInstructionBudget: number,
+    maxEventsPerFrame: number,
   ) {
     this.package = packageValue;
-    this.bridge = bridge;
-    this.runtime = runtime;
-    this.loader = loader;
     this.clock = clock;
     this.tracer = tracer;
+    this.#backend = backend;
+    this.#arm = arm;
     this.#scheduler = options.scheduler ?? createTimeoutScheduler();
     this.#inputSource = options.inputSource;
-    this.#networkPoller = options.networkPoller;
-    this.#frameInstructionBudget =
-      options.frameInstructionBudget ?? DEFAULT_FRAME_INSTRUCTION_BUDGET;
-    if (
-      !Number.isInteger(this.#frameInstructionBudget) ||
-      this.#frameInstructionBudget <= 0
-    ) {
-      throw new RangeError(
-        `frameInstructionBudget 必须是正整数：${String(options.frameInstructionBudget)}`,
-      );
-    }
-    this.#maxEventsPerFrame =
-      options.maxEventsPerFrame ?? DEFAULT_MAX_EVENTS_PER_FRAME;
-    if (
-      !Number.isInteger(this.#maxEventsPerFrame) ||
-      this.#maxEventsPerFrame <= 0
-    ) {
-      throw new RangeError(
-        `maxEventsPerFrame 必须是正整数：${String(options.maxEventsPerFrame)}`,
-      );
-    }
+    this.#frameInstructionBudget = frameInstructionBudget;
+    this.#maxEventsPerFrame = maxEventsPerFrame;
     this.#onFrame = options.onFrame;
     this.#autoDrive = options.autoDrive === true;
-    this.#lua = lua;
   }
 
   /**
-   * 创建会话：解析包（如有需要）、创建桥接器与运行时、加载主程序与全部
-   * `.ext` 扩展模块；返回处于 `ready` 状态的会话（尚未执行主程序）。
+   * 创建会话：解析包（如有需要）、按包选择执行后端并加载主程序与扩展；
+   * 返回处于 `ready` 状态的会话（尚未执行主程序）。
    */
   static async create(options: MrpSessionOptions): Promise<MrpSession> {
     let packageValue: MrpPackage;
@@ -534,80 +344,114 @@ export class MrpSession {
     }
     const clock = options.clock ?? createDefaultClock();
     const tracer = new ApiTracer();
-    const bridge = await AbiBridge.create({
-      callLogLimit: options.diagnosticsLimit ?? DEFAULT_DIAGNOSTICS_LIMIT,
-      onApiCall: (record) => tracer.record(record),
-    });
-    let runtime: MrpRuntime | undefined;
-    let luaBackend: LuaSessionBackend | undefined;
+    const vfs = options.vfs ?? new VirtualFileSystem();
+    const frameInstructionBudget =
+      options.frameInstructionBudget ?? DEFAULT_FRAME_INSTRUCTION_BUDGET;
+    const startupInstructionBudget =
+      options.startupInstructionBudget ?? DEFAULT_STARTUP_INSTRUCTION_BUDGET;
+    const maxEventsPerFrame =
+      options.maxEventsPerFrame ?? DEFAULT_MAX_EVENTS_PER_FRAME;
+    const diagnosticsLimit =
+      options.diagnosticsLimit ?? DEFAULT_DIAGNOSTICS_LIMIT;
+    let backend: SessionBackend | undefined;
+    let arm: ArmSessionBackend | undefined;
     try {
-      runtime = new MrpRuntime({
-        bridge,
-        clock,
-        ...(options.audio !== undefined ? { audio: options.audio } : {}),
-        ...(options.audioRingCapacityBytes !== undefined
-          ? { audioRingCapacityBytes: options.audioRingCapacityBytes }
-          : {}),
-        ...(options.font !== undefined ? { font: options.font } : {}),
-        ...(options.width !== undefined ? { width: options.width } : {}),
-        ...(options.height !== undefined ? { height: options.height } : {}),
-        ...(options.vfs !== undefined ? { vfs: options.vfs } : {}),
-        ...(options.networkDriver !== undefined
-          ? { networkDriver: options.networkDriver }
-          : {}),
-      });
-      const loader = new MrpModuleLoader(bridge, packageValue);
       if (isLuaStartPackage(packageValue)) {
-        luaBackend = await LuaSessionBackend.create({
+        backend = await LuaSessionBackend.create({
           package: packageValue,
           ...(options.packageBytes !== undefined
             ? { packageBytes: options.packageBytes }
             : {}),
           clock: () => clock.now(),
-          instructionBudget:
-            options.frameInstructionBudget ?? DEFAULT_FRAME_INSTRUCTION_BUDGET,
-          startupInstructionBudget:
-            options.startupInstructionBudget ?? DEFAULT_STARTUP_INSTRUCTION_BUDGET,
+          instructionBudget: frameInstructionBudget,
+          startupInstructionBudget,
           width: options.width ?? (packageValue.header.screenWidth || 240),
           height: options.height ?? (packageValue.header.screenHeight || 320),
-          diagnosticsLimit:
-            options.diagnosticsLimit ?? DEFAULT_DIAGNOSTICS_LIMIT,
+          diagnosticsLimit,
           onApiRecord: (record) => tracer.record(record),
-          vfs: runtime.vfs,
+          vfs,
           ...(options.extGlyphProvider !== undefined
             ? { glyphProvider: options.extGlyphProvider }
             : {}),
         });
       } else {
-        const main = await loader.loadMain();
-        for (const entry of packageValue.entries) {
-          if (/\.ext$/i.test(entry.name) && entry.name !== main.name) {
-            await loader.loadExtension(entry.name);
-          }
-        }
+        arm = await ArmSessionBackend.create({
+          package: packageValue,
+          clock,
+          instructionBudget: frameInstructionBudget,
+          diagnosticsLimit,
+          vfs,
+          onApiRecord: (record) => tracer.record(record),
+          ...(options.audio !== undefined ? { audio: options.audio } : {}),
+          ...(options.audioRingCapacityBytes !== undefined
+            ? { audioRingCapacityBytes: options.audioRingCapacityBytes }
+            : {}),
+          ...(options.font !== undefined ? { font: options.font } : {}),
+          ...(options.width !== undefined ? { width: options.width } : {}),
+          ...(options.height !== undefined ? { height: options.height } : {}),
+          ...(options.networkDriver !== undefined
+            ? { networkDriver: options.networkDriver }
+            : {}),
+          ...(options.networkPoller !== undefined
+            ? { networkPoller: options.networkPoller }
+            : {}),
+        });
+        backend = arm;
       }
       return new MrpSession(
         options,
         packageValue,
-        bridge,
-        runtime,
-        loader,
+        backend,
+        arm,
         clock,
         tracer,
-        luaBackend,
+        frameInstructionBudget,
+        maxEventsPerFrame,
       );
     } catch (error) {
-      luaBackend?.dispose();
-      runtime?.dispose();
-      if (!bridge.closed) {
+      if (backend !== undefined) {
         try {
-          bridge.close();
+          backend.dispose();
         } catch {
           // 保留原始创建错误
         }
       }
       throw error;
     }
+  }
+
+  /** 当前活动后端的呈现帧缓冲（合成路径与 Lua 路径统一由此上屏）。 */
+  get framebuffer(): VgaFrameBuffer {
+    return this.#backend.framebuffer;
+  }
+
+  /** 本会话共享的虚拟文件系统；两条执行路径使用同一个实例。 */
+  get vfs(): VirtualFileSystem {
+    return this.#backend.vfs;
+  }
+
+  /** 合成 ARM 后端的桥接器；Lua / 真实 ABI 路径不提供。 */
+  get bridge(): AbiBridge {
+    return this.#requireArm("AbiBridge").bridge;
+  }
+
+  /** 合成 ARM 后端的运行时；Lua / 真实 ABI 路径不提供。 */
+  get runtime(): MrpRuntime {
+    return this.#requireArm("MrpRuntime").runtime;
+  }
+
+  /** 合成 ARM 后端的模块加载器；Lua / 真实 ABI 路径不提供。 */
+  get loader(): MrpModuleLoader {
+    return this.#requireArm("MrpModuleLoader").loader;
+  }
+
+  #requireArm(component: string): ArmSessionBackend {
+    if (this.#arm === undefined) {
+      throw new Error(
+        `当前会话使用 Lua / 真实 ABI 后端，不提供合成 ${component}`,
+      );
+    }
+    return this.#arm;
   }
 
   get state(): SessionState {
@@ -629,20 +473,15 @@ export class MrpSession {
 
   /** 当前主程序与扩展模块信息；合成与 Lua 路径共用。 */
   get modules(): MrpSessionModules {
-    if (this.#lua !== undefined) return this.#lua.modules;
-    return {
-      main: this.loader.main?.name,
-      extensions: this.loader.extensions.map((extension) => extension.name),
-    };
+    return this.#backend.modules;
   }
 
   get exited(): boolean {
-    return this.#lua !== undefined ? this.#lua.exited : this.runtime.exited;
+    return this.#backend.exited;
   }
 
   get exitCode(): number | undefined {
-    if (this.#lua !== undefined) return this.#lua.exited ? 0 : undefined;
-    return this.runtime.exitCode;
+    return this.#backend.exitCode;
   }
 
   get disposed(): boolean {
@@ -660,8 +499,8 @@ export class MrpSession {
   /**
    * 启动会话：运行主程序初始化（受指令预算限制），成功后进入 `running`。
    *
-   * 初始化阶段由 `mr_exit` 退出则进入 `stopped`；预算耗尽 / 访存异常会记录
-   * `fault` 并进入 `faulted`（不向调用方抛出 Guest 异常）。
+   * 初始化阶段由 `mr_exit` / `Exit` 退出则进入 `stopped`；预算耗尽 / 访存异常
+   * 会记录 `fault` 并进入 `faulted`（不向调用方抛出 Guest 异常）。
    */
   start(): void {
     this.#assertNotDisposed("start");
@@ -674,30 +513,27 @@ export class MrpSession {
     this.#pausedAt = undefined;
     this.#inputQueue = [];
     this.#state = "running";
-    if (this.#lua !== undefined) {
-      this.#startLua();
+    let outcome: BackendStartOutcome;
+    try {
+      outcome = this.#backend.start();
+    } catch (error) {
+      outcome = {
+        stopped: false,
+        fault: createInternalFault(error, this.#backend.captureSnapshot()),
+      };
+    }
+    if (outcome.fault !== undefined) {
+      this.#fault = outcome.fault;
+      this.#state = "faulted";
       return;
     }
-    try {
-      const run = this.loader.startMain({
-        instructionBudget: this.#frameInstructionBudget,
-      });
-      if (this.runtime.exited) {
-        this.#state = "stopped";
-        return;
-      }
-      if (run.reason === "budget") {
-        this.#recordBudgetFault("主程序初始化", run.pc, run.mode);
-        return;
-      }
-      this.#lastFrameAt = this.clock.now();
-      this.#state = "running";
-      // 初始化阶段的绘制提交不计入第一帧的脏区
-      this.runtime.framebuffer.takeCommittedRegion();
-      if (this.#autoDrive) this.startDriving();
-    } catch (error) {
-      this.#recordError(error);
+    if (outcome.stopped || this.#backend.exited) {
+      this.#state = "stopped";
+      return;
     }
+    this.#lastFrameAt = this.clock.now();
+    this.#state = "running";
+    if (this.#autoDrive) this.startDriving();
   }
 
   /**
@@ -730,8 +566,7 @@ export class MrpSession {
     assertFinite(now, "Clock.now() 返回值");
     const pausedFor = Math.max(0, now - (this.#pausedAt ?? now));
     if (pausedFor > 0) {
-      this.runtime.timers.shift(pausedFor);
-      this.#lua?.shiftTimers(pausedFor);
+      this.#backend.shiftTimers(pausedFor);
       if (this.#lastFrameAt !== undefined) {
         this.#lastFrameAt += pausedFor;
       }
@@ -745,12 +580,27 @@ export class MrpSession {
     }
   }
 
+  /** 采集本帧输入：先取 `enqueueInput` 队列，再轮询宿主 `InputSource`。 */
+  #takeInputs(): BackendInputBatch {
+    const events = this.#inputQueue.splice(0);
+    if (this.#inputSource !== undefined) {
+      try {
+        for (const event of this.#inputSource.poll()) {
+          events.push(validateInputEvent(event));
+        }
+      } catch (error) {
+        return { events, error };
+      }
+    }
+    return { events };
+  }
+
   /**
-   * 推进一帧：按「定时器 → 网络轮询 → 输入事件 → 排队重入事件 → 显存提交 →
-   * 音频刷新」顺序处理。需要会话处于 `running`。
+   * 推进一帧：由活动后端按「定时器 → 网络 / 输入事件 → 重入排队 → 显存提交 →
+   * 音频刷新」处理，宿主不再按主程序类型分叉。需要会话处于 `running`。
    *
-   * `now` 省略时读取时钟。Guest 回调的访存异常或预算耗尽可能导致本帧返回
-   * `fault` 并使会话进入 `faulted`（不抛出 Guest 异常）。
+   * Guest 回调的访存异常或预算耗尽可能导致本帧返回 `fault` 并使会话进入
+   * `faulted`（不抛出 Guest 异常）。
    */
   step(now?: number): MrpFrameResult {
     this.#assertNotDisposed("step");
@@ -765,140 +615,55 @@ export class MrpSession {
         : Math.max(0, timestamp - this.#lastFrameAt);
     this.#lastFrameAt = timestamp;
     const frame = ++this.#frameCount;
-    if (this.#lua !== undefined) {
-      return this.#stepLua(timestamp, deltaMs, frame);
-    }
-    const timers: TimerDispatchResult[] = [];
-    const inputs: InputDispatchResult[] = [];
-    const queuedEvents: QueuedGuestCallOutcome[] = [];
-    const networkEvents: NetworkEvent[] = [];
-    let networkPolled = false;
-    let dirtyRegion: DirtyRegion | undefined;
-    let audioBytes = 0;
-
-    // ① 到期定时器回调（Host → Guest 重入）
-    if (this.#state === "running") {
-      try {
-        const fired = this.runtime.pollTimers(timestamp, {
-          instructionBudget: this.#frameInstructionBudget,
-        });
-        timers.push(...fired);
-        for (const entry of fired) {
-          if (!this.#checkOutcome(entry.outcome)) break;
-        }
-      } catch (error) {
-        this.#recordError(error);
-      }
-    }
-
-    // ② 轮询网络状态
-    if (this.#state === "running" && this.#networkPoller !== undefined) {
-      networkPolled = true;
-      try {
-        this.#networkPoller();
-      } catch (error) {
-        this.#recordError(error);
-      }
-    }
-    if (this.#state === "running") {
-      const pendingNetworkEvents = this.runtime.network.takeEvents();
-      for (const networkEvent of pendingNetworkEvents) {
-        if (this.#state !== "running") break;
-        networkEvents.push(networkEvent);
-        try {
-          const outcome = this.runtime.dispatchEvent(
-            MRP_NETWORK_EVENT,
-            networkEvent.socketId,
-            networkEvent.kind,
-            { instructionBudget: this.#frameInstructionBudget },
-          );
-          if (outcome !== null && !this.#checkOutcome(outcome)) break;
-        } catch (error) {
-          this.#recordError(error);
-          break;
-        }
-      }
-    }
-
-    // ③ 采集输入并派发事件回调
-    if (this.#state === "running") {
-      const pending = this.#inputQueue.splice(0);
-      if (this.#inputSource !== undefined) {
-        try {
-          for (const event of this.#inputSource.poll()) {
-            pending.push(validateInputEvent(event));
-          }
-        } catch (error) {
-          this.#recordError(error);
-        }
-      }
-      for (const event of pending) {
-        if (this.#state !== "running") break;
-        const { eventCode, p1, p2 } = encodeInputEvent(event);
-        try {
-          const outcome = this.runtime.dispatchEvent(eventCode, p1, p2, {
-            instructionBudget: this.#frameInstructionBudget,
-          });
-          inputs.push({ event, outcome });
-          if (outcome !== null && !this.#checkOutcome(outcome)) break;
-        } catch (error) {
-          inputs.push({ event, outcome: null });
-          this.#recordError(error);
-          break;
-        }
-      }
-    }
-
-    // ④ 派发重入期间排队的事件（每帧有上限，防止回调链无限占用单帧）
-    if (this.#state === "running") {
-      try {
-        while (
-          this.#state === "running" &&
-          queuedEvents.length < this.#maxEventsPerFrame &&
-          this.bridge.queuedCallCount > 0
-        ) {
-          const batch = this.bridge.dispatchQueuedGuestCalls({ maxEvents: 1 });
-          if (batch.length === 0) break;
-          queuedEvents.push(...batch);
-          if (!this.#checkOutcome(batch[0]!.outcome)) break;
-        }
-      } catch (error) {
-        this.#recordError(error);
-      }
-    }
-
-    // ⑤ 提交显存脏区
+    const request = {
+      timestamp,
+      deltaMs,
+      frame,
+      instructionBudget: this.#frameInstructionBudget,
+      maxEventsPerFrame: this.#maxEventsPerFrame,
+      takeInputs: () => this.#takeInputs(),
+    };
+    let outcome: BackendFrameOutcome;
     try {
-      this.runtime.framebuffer.flush();
-      dirtyRegion = this.runtime.framebuffer.takeCommittedRegion();
+      outcome = this.#backend.step(request);
     } catch (error) {
-      if (this.#fault === undefined) this.#computeInternalFault(error);
-      else this.#recordError(error);
+      outcome = {
+        timers: [],
+        inputs: [],
+        queuedEvents: [],
+        networkPolled: false,
+        networkEvents: [],
+        dirtyRegion: undefined,
+        audioBytes: 0,
+        fault: createInternalFault(error, this.#backend.captureSnapshot()),
+        exited: this.#backend.exited,
+      };
     }
-
-    // ⑥ 刷新音频缓冲到宿主 AudioSink
-    if (this.#fault === undefined) {
-      try {
-        audioBytes = this.runtime.flushAudio();
-      } catch (error) {
-        this.#recordError(error);
-      }
+    if (outcome.fault !== undefined) {
+      this.#fault = outcome.fault;
+      this.#state = "faulted";
+    } else if (outcome.exited) {
+      this.#state = "stopped";
     }
-
-    const fault = this.#fault;
     return {
       frame,
       now: timestamp,
       deltaMs,
-      timers,
-      inputs,
-      queuedEvents,
-      networkPolled,
-      networkEvents,
-      dirtyRegion,
-      audioBytes,
-      budgetExceeded: fault?.kind === "budget",
-      ...(fault !== undefined ? { fault } : {}),
+      timers: outcome.timers,
+      inputs: outcome.inputs,
+      queuedEvents: outcome.queuedEvents,
+      networkPolled: outcome.networkPolled,
+      networkEvents: outcome.networkEvents,
+      dirtyRegion: outcome.dirtyRegion,
+      audioBytes: outcome.audioBytes,
+      budgetExceeded: outcome.fault?.kind === "budget",
+      ...(outcome.fault !== undefined ? { fault: outcome.fault } : {}),
+      ...(outcome.extensionTimerFired !== undefined
+        ? { extensionTimerFired: outcome.extensionTimerFired }
+        : {}),
+      ...(outcome.firmwareTimerFired !== undefined
+        ? { firmwareTimerFired: outcome.firmwareTimerFired }
+        : {}),
     };
   }
 
@@ -934,34 +699,33 @@ export class MrpSession {
     this.#cancelDriveHandle();
     this.#inputQueue = [];
     this.#pausedAt = undefined;
-    this.runtime.timers.clear();
-    this.#lua?.stop();
+    this.#backend.stop();
     this.#state = "stopped";
   }
 
   /** 取诊断报告（API 调用日志、堆泄漏、定时器 / Socket、寄存器快照与故障）。 */
   diagnostics(): SessionDiagnostics {
     this.#assertNotDisposed("diagnostics");
-    if (this.#lua !== undefined) return this.#luaDiagnostics();
-    const snapshot = captureRegisterSnapshot(this.bridge.cpu);
+    const data = this.#backend.diagnostics();
     return {
       state: this.#state,
       frameCount: this.#frameCount,
-      exited: this.runtime.exited,
-      exitCode: this.runtime.exitCode,
-      recentCalls: [...this.bridge.recentCalls],
-      heapLeaks: this.runtime.heap.leaks(),
-      timersPending: this.runtime.timers.size,
-      sockets: this.runtime.network.listSockets(),
-      snapshot,
-      guestCallStack: scanGuestCallStack(this.bridge.cpu, snapshot.sp),
+      exited: this.#backend.exited,
+      exitCode: this.#backend.exitCode,
+      recentCalls: data.recentCalls,
+      heapLeaks: data.heapLeaks,
+      timersPending: data.timersPending,
+      sockets: data.sockets,
+      snapshot: data.snapshot,
+      guestCallStack: data.guestCallStack,
       apiTrace: this.tracer.report(),
       fault: this.#fault,
       modules: this.modules,
+      ...(data.lua !== undefined ? { lua: data.lua } : {}),
     };
   }
 
-  /** 释放会话：停止驱动、清理运行时、关闭桥接器与 CPU；幂等。 */
+  /** 释放会话：停止驱动并释放活动后端（含 CPU / 桥接器）；幂等。 */
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
@@ -969,15 +733,7 @@ export class MrpSession {
     this.#wasDrivingBeforePause = false;
     this.#cancelDriveHandle();
     this.#state = "stopped";
-    try {
-      this.#lua?.dispose();
-    } finally {
-      try {
-        this.runtime.dispose();
-      } finally {
-        if (!this.bridge.closed) this.bridge.close();
-      }
-    }
+    this.#backend.dispose();
   }
 
   #scheduleNextFrame(): void {
@@ -1002,7 +758,8 @@ export class MrpSession {
       try {
         frame = this.step(timestamp);
       } catch (error) {
-        this.#recordError(error);
+        this.#fault = createInternalFault(error, this.#backend.captureSnapshot());
+        this.#state = "faulted";
         this.#driving = false;
         return;
       }
@@ -1025,315 +782,6 @@ export class MrpSession {
       this.#scheduler.cancel(this.#driveHandle);
       this.#driveHandle = undefined;
     }
-  }
-
-  #checkOutcome(outcome: GuestInvocationResult): boolean {
-    if (outcome.status === "budget-exceeded") {
-      this.#recordBudgetFault("Guest 回调", outcome.pc, outcome.mode);
-      return false;
-    }
-    if (outcome.status === "stopped") {
-      if (this.runtime.exited) {
-        this.#state = "stopped";
-        return false;
-      }
-    }
-    return true;
-  }
-
-  #startLua(): void {
-    const lua = this.#lua;
-    if (lua === undefined) return;
-    try {
-      lua.start();
-    } catch (error) {
-      if (lua.exited) {
-        this.#state = "stopped";
-        return;
-      }
-      this.#recordLuaError(error);
-      return;
-    }
-    if (lua.exited) {
-      this.#state = "stopped";
-      return;
-    }
-    this.#lastFrameAt = this.clock.now();
-    this.#state = "running";
-    this.#syncLuaFramebuffer();
-    this.runtime.framebuffer.takeCommittedRegion();
-    if (this.#autoDrive) this.startDriving();
-  }
-
-  /** 把真实扩展的显存改动复制到会话显存镜像，供两条路径共用 Web 输出。 */
-  #syncLuaFramebuffer(): DirtyRegion | undefined {
-    const lua = this.#lua;
-    if (lua === undefined) return undefined;
-    const update = lua.takeFramebufferUpdate();
-    if (update === undefined) return undefined;
-    const framebuffer = this.runtime.framebuffer;
-    framebuffer.blitRgb565(
-      update.x,
-      update.y,
-      update.width,
-      update.height,
-      update.pixels,
-    );
-    framebuffer.flush();
-    return framebuffer.takeCommittedRegion();
-  }
-
-  #stepLua(timestamp: number, deltaMs: number, frame: number): MrpFrameResult {
-    const lua = this.#lua;
-    if (lua === undefined) {
-      return this.#luaFrame(frame, timestamp, deltaMs, {
-        firmwareTimer: false,
-        extensionTimer: false,
-      });
-    }
-    const pending = this.#inputQueue.splice(0);
-    const inputs: InputDispatchResult[] = [];
-    let firmwareTimer = false;
-    let extensionTimer = false;
-    let fault: SessionFault | undefined;
-    try {
-      const result = lua.poll(timestamp);
-      firmwareTimer = result.firmwareTimer;
-      extensionTimer = result.extensionTimer;
-    } catch (error) {
-      if (lua.exited) {
-        this.#state = "stopped";
-        inputs.push(...pending.map((event) => ({ event, outcome: null })));
-        const dirtyRegion = this.#syncLuaFramebuffer();
-        return this.#luaFrame(frame, timestamp, deltaMs, {
-          firmwareTimer,
-          extensionTimer,
-          inputs,
-          dirtyRegion,
-        });
-      }
-      this.#recordLuaError(error);
-      inputs.push(...pending.map((event) => ({ event, outcome: null })));
-      const dirtyRegion = this.#syncLuaFramebuffer();
-      return this.#luaFrame(frame, timestamp, deltaMs, {
-        firmwareTimer,
-        extensionTimer,
-        inputs,
-        dirtyRegion,
-        fault: this.#fault,
-      });
-    }
-    for (let index = 0; index < pending.length; index += 1) {
-      const event = pending[index]!;
-      if (this.#state !== "running") {
-        inputs.push({ event, outcome: null });
-        continue;
-      }
-      try {
-        const call = lua.dispatchInput(event);
-        inputs.push({
-          event,
-          outcome:
-            call === null
-              ? null
-              : { status: "completed", result: call.returnValue >>> 0 },
-        });
-      } catch (error) {
-        inputs.push({ event, outcome: null });
-        if (lua.exited) {
-          this.#state = "stopped";
-        } else {
-          this.#recordLuaError(error);
-          fault = this.#fault;
-        }
-        for (let rest = index + 1; rest < pending.length; rest += 1) {
-          inputs.push({ event: pending[rest]!, outcome: null });
-        }
-        break;
-      }
-      if (lua.exited) this.#state = "stopped";
-    }
-    if (lua.exited) this.#state = "stopped";
-    const dirtyRegion = this.#syncLuaFramebuffer();
-    return this.#luaFrame(frame, timestamp, deltaMs, {
-      firmwareTimer,
-      extensionTimer,
-      inputs,
-      dirtyRegion,
-      ...(fault !== undefined ? { fault } : {}),
-    });
-  }
-
-  #luaFrame(
-    frame: number,
-    timestamp: number,
-    deltaMs: number,
-    options: {
-      readonly firmwareTimer: boolean;
-      readonly extensionTimer: boolean;
-      readonly inputs?: readonly InputDispatchResult[];
-      readonly fault?: SessionFault;
-      readonly dirtyRegion?: DirtyRegion;
-    },
-  ): MrpFrameResult {
-    return {
-      frame,
-      now: timestamp,
-      deltaMs,
-      timers: [],
-      inputs: options.inputs ?? [],
-      queuedEvents: [],
-      networkPolled: false,
-      networkEvents: [],
-      dirtyRegion: options.dirtyRegion,
-      audioBytes: 0,
-      budgetExceeded: options.fault?.kind === "budget",
-      ...(options.fault !== undefined ? { fault: options.fault } : {}),
-      extensionTimerFired: options.extensionTimer,
-      firmwareTimerFired: options.firmwareTimer,
-    };
-  }
-
-  #recordLuaError(error: unknown): void {
-    let snapshot: RegisterSnapshot;
-    const source = realExtFaultSnapshot(error);
-    if (source !== undefined) {
-      snapshot = source;
-    } else {
-      try {
-        snapshot = captureRegisterSnapshot(this.#lua!.realExt.cpu);
-      } catch {
-        snapshot = emptyRegisterSnapshot();
-      }
-    }
-    if (error instanceof LuaBudgetError || error instanceof RealExtBudgetError) {
-      const pc =
-        error instanceof RealExtBudgetError ? error.pc >>> 0 : snapshot.pc;
-      const mode = snapshot.mode;
-      this.#fault = {
-        kind: "budget",
-        message:
-          error instanceof RealExtBudgetError
-            ? error.message
-            : `${error.message}（预算 ${this.#frameInstructionBudget} 条指令）`,
-        codeName: "MRP_ERR_BUDGET",
-        pc,
-        mode,
-        snapshot: { ...snapshot, pc, mode },
-      };
-    } else {
-      this.#fault = {
-        kind: "guest-fault",
-        message: error instanceof Error ? error.message : String(error),
-        codeName: error instanceof Error ? error.name : "LUA_ERROR",
-        pc: snapshot.pc,
-        mode: snapshot.mode,
-        snapshot,
-      };
-    }
-    this.#state = "faulted";
-  }
-
-  #luaDiagnostics(): SessionDiagnostics {
-    const lua = this.#lua!;
-    let snapshot: RegisterSnapshot;
-    try {
-      snapshot = captureRegisterSnapshot(lua.realExt.cpu);
-    } catch {
-      snapshot = emptyRegisterSnapshot();
-    }
-    const info = lua.diagnostics();
-    return {
-      state: this.#state,
-      frameCount: this.#frameCount,
-      exited: this.exited,
-      exitCode: this.exitCode,
-      recentCalls: lua.recentCalls,
-      heapLeaks: [],
-      timersPending:
-        (lua.extensionTimerRunning ? 1 : 0) + (lua.firmwareTimerRunning ? 1 : 0),
-      sockets: [],
-      snapshot,
-      guestCallStack: [],
-      apiTrace: this.tracer.report(),
-      fault: this.#fault,
-      modules: this.modules,
-      lua: info,
-    };
-  }
-
-  #recordBudgetFault(
-    phase: string,
-    pc: number,
-    mode: ArmMode | undefined,
-  ): void {
-    const current = captureRegisterSnapshot(this.bridge.cpu);
-    const snapshot: RegisterSnapshot =
-      mode === undefined
-        ? { ...current, pc: pc >>> 0 }
-        : {
-            ...current,
-            pc: pc >>> 0,
-            mode,
-            thumb: mode === "thumb",
-          };
-    this.#fault = {
-      kind: "budget",
-      message: `${phase}超出指令预算（预算 ${this.#frameInstructionBudget} 条指令），已在 PC=${toHex(snapshot.pc)} 处中断`,
-      codeName: "MRP_ERR_BUDGET",
-      pc: snapshot.pc,
-      ...(mode !== undefined ? { mode } : {}),
-      snapshot,
-    };
-    this.#state = "faulted";
-  }
-
-  #recordError(error: unknown): void {
-    if (error instanceof GuestFaultError) {
-      const snapshot = error.snapshot;
-      this.#fault = {
-        kind: "guest-fault",
-        message: error.message,
-        codeName: error.codeName,
-        pc: snapshot.pc,
-        mode: snapshot.mode,
-        snapshot,
-      };
-      this.#state = "faulted";
-      return;
-    }
-    if (error instanceof UnknownApiError) {
-      const snapshot = error.snapshot;
-      this.#fault = {
-        kind: "guest-fault",
-        message: error.message,
-        codeName: "UNKNOWN_API",
-        pc: snapshot.pc,
-        mode: snapshot.mode,
-        snapshot,
-      };
-      this.#state = "faulted";
-      return;
-    }
-    this.#computeInternalFault(error);
-  }
-
-  #computeInternalFault(error: unknown): void {
-    let snapshot: RegisterSnapshot;
-    try {
-      snapshot = captureRegisterSnapshot(this.bridge.cpu);
-    } catch {
-      snapshot = emptyRegisterSnapshot();
-    }
-    this.#fault = {
-      kind: "internal",
-      message: error instanceof Error ? error.message : String(error),
-      codeName: "MRP_ERR_INTERNAL",
-      pc: snapshot.pc,
-      mode: snapshot.mode,
-      snapshot,
-    };
-    this.#state = "faulted";
   }
 
   #assertNotDisposed(operation: string): void {

@@ -337,14 +337,14 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - **真实图形 / 输入桥接**（[ADR-0014](./adr/0014-real-ext-graphics-input-bridge.md)）：
   `RealExtRuntime` 实现 `mr_drawBitmap`、`mr_getCharBitmap`、118–124、`DrawTextEx`、
   `EffSetCon` 等槽，直接写 `FRAMEBUFFER_START` 并维护脏区；`MrpSession` 的 Lua 路径把
-  `takeFramebufferUpdate()` 镜像到 `runtime.framebuffer`，使 `frame.dirtyRegion` 与 Web 帧
+  `takeFramebufferUpdate()` 镜像到活动后端的 `VgaFrameBuffer`（`session.framebuffer`），使 `frame.dirtyRegion` 与 Web 帧
   像素来自真实显存；输入事件映射为 Mythroad 按键 / 指针事件并通过 helper code 1 或
   `_mr_TestCom(2)` 事件函数派发。Web Worker 可注入 `OffscreenCanvas` 字形提供者，在
   包内没有 `system/gb16.uc2` 时显示中文文字；
 - **路径与存档**（[ADR-0015](./adr/0015-real-ext-paths-and-vfs-saves.md)）：
   `RealExtRuntime` 按 `c:/` 工作目录与 `mr_platEx(1204)` 的 `Y` / `Z` / `X` / `A` / `B` /
   `C` 语义解析文件槽路径（A/B 盘落到 `a/`、`b/` 前缀，`..` 不得逃出盘根）；
-  `MrpSession` 把 `runtime.vfs` 传入 `LuaSessionBackend`，真实文件槽与 Lua 文件库共用
+  `MrpSession` 把会话共享的 `session.vfs` 传入 `LuaSessionBackend`，真实文件槽与 Lua 文件库共用
   同一个文件系统适配器：读优先 VFS、回退包内只读条目，写 / 删除走 VFS 并可经
   `SandboxStorage` 写穿持久化。PvZ 的 300 字节存档可写入 VFS，新会话可看到并读取
   存档槽位元数据；`apps/web` 尚未注入持久化 `SandboxStorage`，刷新页面仍会丢档；
@@ -366,8 +366,10 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   `pc` / 寄存器和消息一致；
 - 当前限制：真实音频 / 网络能力、宿主对话框 / 菜单等 UI 槽（69–77 目前为占位）、
   `mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
-  `_mr_c_internal_table` 的 Lua C API 函数项仍待补；Lua 模式仍保留一个空闲合成
-  `AbiBridge` / `MrpRuntime` 作为真实显存的呈现镜像，每个会话仍有两个 Unicorn 实例；
+  `_mr_c_internal_table` 的 Lua C API 函数项仍待补；会话执行后端已按
+  [ADR-0023](./adr/0023-session-backend-unification.md) 统一为 `SessionBackend`：
+  Lua 路径不再创建空闲合成 `AbiBridge` / `MrpRuntime`，`session.framebuffer` 绑定
+  `RealExtRuntime.cpu`，每个 Lua 会话仅保留一个 Unicorn 实例；
   PvZ 的 `mrc_verifyMrpCertificate_V1 ... errorcode = 25` 与加载期的
   `Mem-S: WARNING:no memory,need[...]`（cfunction 内部 600 KiB 池）是已知但不阻塞主菜单的
   警告；`mr_plat(1106)` 仍按无副作用返回（PvZ 当前忽略其返回值）；阶段 8 最低“可交互画面”

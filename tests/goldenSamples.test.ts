@@ -35,7 +35,7 @@ describe("合成样本 golden", () => {
     try {
       session.start();
       expect(session.state).toBe("running");
-      expect(sha256(session.runtime.framebuffer.snapshotBytes())).toBe(
+      expect(sha256(session.framebuffer.snapshotBytes())).toBe(
         "14a1f7b3c7a4f7cda76976139d9cb857453a438835d072b19d579139c7a7b5b0",
       );
       session.enqueueInput({ kind: "keydown", code: 13 });
@@ -49,7 +49,7 @@ describe("合成样本 golden", () => {
       expect(frame1.inputs.map((entry) => entry.event)).toEqual([
         { kind: "keydown", code: 13 },
       ]);
-      expect(sha256(session.runtime.framebuffer.snapshotBytes())).toBe(
+      expect(sha256(session.framebuffer.snapshotBytes())).toBe(
         "339eb540be6184da012f05da6b51bef7edae7acbd6818e27a461bc773b5f4cb4",
       );
       session.enqueueInput({ kind: "keydown", code: 27 });
@@ -64,7 +64,7 @@ describe("合成样本 golden", () => {
       expect(session.exitCode).toBe(0);
       expect(session.frameCount).toBe(2);
       expect(session.diagnostics().apiTrace.totalCalls).toBe(8);
-      expect(sha256(session.runtime.framebuffer.snapshotBytes())).toBe(
+      expect(sha256(session.framebuffer.snapshotBytes())).toBe(
         "339eb540be6184da012f05da6b51bef7edae7acbd6818e27a461bc773b5f4cb4",
       );
     } finally {
@@ -88,7 +88,7 @@ describe("合成样本 golden", () => {
       expect(frame.dirtyRegion).toEqual({ x: 0, y: 0, width: 240, height: 90 });
       expect(session.frameCount).toBe(2);
       expect(session.diagnostics().apiTrace.totalCalls).toBe(25);
-      expect(sha256(session.runtime.framebuffer.snapshotBytes())).toBe(
+      expect(sha256(session.framebuffer.snapshotBytes())).toBe(
         "1f110337881c52001bc8ee8a93723d96491348d9e264bcbeb49328b820fb643a",
       );
     } finally {

@@ -75,8 +75,8 @@ if (file === undefined) {
     const result = {
       file,
       bytes: bytes.length,
-      main: session.loader.main?.name ?? null,
-      extensions: session.loader.extensions.map((extension) => extension.name),
+      main: session.modules.main ?? null,
+      extensions: [...session.modules.extensions],
       state: session.state,
       loadMs,
       startMs,
