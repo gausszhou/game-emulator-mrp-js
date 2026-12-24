@@ -73,7 +73,9 @@ Lua / 真实 ABI 路径沿用相同的生命周期与帧计数，但由 `LuaSess
 `step()` / `start()` 会把脏区同步到绑定 `RealExtRuntime.cpu` 的唯一会话帧缓冲
 `session.framebuffer`，因此 `frame.dirtyRegion` 与 Web / Worker 帧像素来自真实显存，
 且每个 Lua 会话不再额外创建空闲合成 runtime（[ADR-0023](../../docs/adr/0023-session-backend-unification.md)）。
-音频 / 网络槽与 `_mr_c_internal_table` 的 Lua C API 仍待补。传入带 `SandboxStorage`
+音频 / 震动槽 55–58 已由 [ADR-0026](../../docs/adr/0026-real-ext-audio-shake-port.md)
+接通（经 `extAudio` 端口转发给宿主），网络槽与 `_mr_c_internal_table` 的 Lua C API
+仍待补。传入带 `SandboxStorage`
 的 `vfs` 时，真实文件槽与 Lua 文件库共用它并写穿持久化，因此存档可跨会话保留；省略时
 使用仅本次会话有效的内存 VFS。
 
@@ -156,9 +158,10 @@ const results = vm.execute(startMrBytes); // 执行 .mrp 中解压出的 start.m
 - 兼容注意：ram 文件解压缓冲区预留尾部 padding；仅 `$` ram 文件路径把返回指针写到
   `filelen+4`；真实 `mr_free` 对缓冲区内部指针的释放采取忽略策略。这些措施不影响
   合成 `AbiBridge`；详见 ADR-0013；
-- 真实 `.ext` 的绘制 / 输入已接入；网络 / 短信 / 拨号槽在离线环境假装成功（81–90
+- 真实 `.ext` 的绘制 / 输入 / 音频震动已接入（音频震动经 `RealExtAudioPort` 端口转发，
+  见 [ADR-0026](../../docs/adr/0026-real-ext-audio-shake-port.md)）；网络 / 短信 / 拨号槽在离线环境假装成功（81–90
   返回成功 / 伪句柄，见 [ADR-0020](../../docs/adr/0020-real-ext-fake-network-and-pointer-reclaim.md)），
-  真实音频 / 网络能力仍未实现、宿主对话框 / 菜单等 UI 槽（69–77 为占位）、
+  真实网络能力仍未实现、宿主对话框 / 菜单等 UI 槽（69–77 为占位）、
   `mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
   `_mr_c_internal_table` 的 Lua C API 函数项仍待补。
   字符串 / 文件指针区按 guest `mr_free` 回收并与 guest 堆同上限，避免长流程中误报
@@ -189,7 +192,9 @@ ADR-0005 / ADR-0016）、`startupInstructionBudget`（默认 64,000,000，仅启
 进入帧循环后恢复帧预算）、`maxEventsPerFrame`（默认 256）、`diagnosticsLimit`
 （默认 50）。
 真实 ABI 相关选项：`extGlyphProvider` 可按 Unicode 提供 8x16 / 16x16 的 1bpp 字形，
-用于包内没有 `system/gb16.uc2` 时绘制文字（Web Worker 用 `OffscreenCanvas` 注入）。
+用于包内没有 `system/gb16.uc2` 时绘制文字（Web Worker 用 `OffscreenCanvas` 注入）；
+`extAudio` 可注入 `RealExtAudioPort`，把真实音频 / 震动槽 55–58 转给宿主播放
+（不注入时槽仍返回成功但不出声，见 [ADR-0026](../../docs/adr/0026-real-ext-audio-shake-port.md)）。
 
 ## 脚本
 

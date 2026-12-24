@@ -29,6 +29,7 @@
 | [ADR-0023](./0023-session-backend-unification.md) | 会话后端统一：移除 Lua 路径空闲合成 runtime，显存与事件归活动后端 | 接受 |
 | [ADR-0024](./0024-os-canvas-renderer.md) | OS 界面改用 zrender Canvas 渲染（apps/web 内快照/布局/渲染器分层，不搬包） | 接受 |
 | [ADR-0025](./0025-web-host-sandbox-storage-persistence.md) | Web 宿主 SandboxStorage 持久化适配器（内存缓存 + 异步落盘） | 接受 |
+| [ADR-0026](./0026-real-ext-audio-shake-port.md) | 真实 `.ext` 音频 / 震动端口（核心同步转发 + Web 整段播放） | 接受 |
 
 ## 写作约定
 

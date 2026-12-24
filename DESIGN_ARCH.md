@@ -266,8 +266,9 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   标准库与固件 API 层（见下文与 [ADR-0012](./adr/0012-mythroad-lua50-runtime.md)）；
   后续真实 `.ext` 150 槽 ABI 与 `MrpSession` Lua 路径已由
   [ADR-0013](./adr/0013-real-ext-abi-runtime.md) 接入，真实图形 / 输入槽与 Web 显存 /
-  输入桥接由 [ADR-0014](./adr/0014-real-ext-graphics-input-bridge.md) 接入；音频 / 网络槽
-  与内部表 Lua C API 仍未完成；
+  输入桥接由 [ADR-0014](./adr/0014-real-ext-graphics-input-bridge.md) 接入；真实音频 /
+  震动槽 55–58 已由 [ADR-0026](./adr/0026-real-ext-audio-shake-port.md) 接通（整段声音
+  播放与 `navigator.vibrate`），网络槽仍为离线假成功，内部表 Lua C API 仍未完成；
 - **黑盒追踪**：`ApiTracer` 常驻 `AbiBridge.onApiCall`，有界聚合未知跳板调用、失败调用与
   API 使用统计，`session.tracer` / `diagnostics().apiTrace` / 诊断报告 / `pnpm trace:mrp`
   可读输出；未知跳板调用直接作为「缺失 API」证据；
@@ -306,7 +307,9 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   ADR-0013 后 PvZ 走 Lua + 真实 `.ext` ABI 路径，`start.mr` 执行 93 条 Lua 指令、真实
   扩展 code 0/6 加载完成、40ms 扩展定时器在 120 帧内运行，CLI 退出码 0；真实绘制 /
   输入槽与 Web 显存 / 输入桥接已由 ADR-0014 接入，追加 `--press 112 --post-frames 360`
-  可验证软键输入、真实脏帧与主菜单；真实音频 / 网络槽仍未实现；
+  可验证软键输入、真实脏帧与主菜单；真实音频 / 震动槽已由
+  [ADR-0026](./adr/0026-real-ext-audio-shake-port.md) 接通（WAV / MP3 / PCM 整段播放，
+  震动经 `navigator.vibrate`），真实网络槽仍未实现；
 
 **Mythroad Lua 5.0 运行时**（[ADR-0012](./adr/0012-mythroad-lua50-runtime.md)）：
 
@@ -345,6 +348,19 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   像素来自真实显存；输入事件映射为 Mythroad 按键 / 指针事件并通过 helper code 1 或
   `_mr_TestCom(2)` 事件函数派发。Web Worker 可注入 `OffscreenCanvas` 字形提供者，在
   包内没有 `system/gb16.uc2` 时显示中文文字；
+- **真实音频 / 震动槽**（[ADR-0026](./adr/0026-real-ext-audio-shake-port.md)）：
+  `RealExtRuntime` 新增同步端口 `RealExtAudioPort`（`playSound` / `stopSound` /
+  `startShake` / `stopShake`），经 `RealExtRuntimeOptions.audio` →
+  `LuaSessionBackendOptions.audio` → `MrpSessionOptions.extAudio` 逐级注入；槽 55–58
+  按参考签名读取 Guest 参数（`arg(1)` 为数据指针、`arg(2)` 为长度，裁剪到
+  `maxInputBytes`），读失败或端口抛错返回 `-1` 不中断 Guest，未注入端口时仍返回 0
+  保持旧兼容语义。Web 宿主 `WebAudioSink` 以独立的 `AudioBufferSourceNode` 通道播放
+  整段声音（PCM 按 8 kHz 16 位单声道同步建缓冲，WAV / MP3 经 `decodeAudioData` 异步
+  解码，MIDI / AMR 与未知类型同步返回 `-1` 并计入 `clipFailed`），震动经可注入的
+  `AudioHost.vibrate`（默认 `navigator.vibrate`）；Worker 路径新增 `ext-sound` /
+  `ext-shake` 响应消息，以 transfer 回传整段数据，端口按类型同步拒绝 MIDI / AMR
+  （`isExtSoundPlayable`），Local 路径直接注入同一组回调并把宿主返回值同步回给 Guest；
+  `dataLen` 上限为 `maxInputBytes`（默认 256 KiB，8 kHz PCM 约 16 秒）；
 - **路径与存档**（[ADR-0015](./adr/0015-real-ext-paths-and-vfs-saves.md)）：
   `RealExtRuntime` 按 `c:/` 工作目录与 `mr_platEx(1204)` 的 `Y` / `Z` / `X` / `A` / `B` /
   `C` 语义解析文件槽路径（A/B 盘落到 `a/`、`b/` 前缀，`..` 不得逃出盘根）；
@@ -369,9 +385,11 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   在目标记录头已存在且正文为空时把镜像正文复制到目标 `+8`。故障对象保留
   `#runGuestCall` 恢复寄存器前的现场，错误通过 Lua VM 包装时保留 `cause`，使诊断中的
   `pc` / 寄存器和消息一致；
-- 当前限制：真实音频 / 网络能力、宿主对话框 / 菜单等 UI 槽（69–77 目前为占位）、
+- 当前限制：真实网络能力、宿主对话框 / 菜单等 UI 槽（69–77 目前为占位）、
   `mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
-  `_mr_c_internal_table` 的 Lua C API 函数项仍待补；会话执行后端已按
+  `_mr_c_internal_table` 的 Lua C API 函数项仍待补（真实音频 / 震动槽 55–58 已按
+  [ADR-0026](./adr/0026-real-ext-audio-shake-port.md) 接通，但 MIDI / AMR 无浏览器
+  解码器时明确失败）；会话执行后端已按
   [ADR-0023](./adr/0023-session-backend-unification.md) 统一为 `SessionBackend`：
   Lua 路径不再创建空闲合成 `AbiBridge` / `MrpRuntime`，`session.framebuffer` 绑定
   `RealExtRuntime.cpu`，每个 Lua 会话仅保留一个 Unicorn 实例；
@@ -379,7 +397,8 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   `Mem-S: WARNING:no memory,need[...]`（cfunction 内部 600 KiB 池）是已知但不阻塞主菜单的
   警告；`mr_plat(1106)` 仍按无副作用返回（PvZ 当前忽略其返回值）；阶段 8 最低“可交互画面”
   验收已有可复现证据，四个真实样本均可加载运行，存档写入与读取已有小范围验证，但完整
-  玩法 / 读档流程 / 音频 / 网络尚待验证。
+  玩法 / 读档流程 / 网络尚待验证；音频已能整段播放，但真实样本内的游戏音效与
+  震动仍需在真实浏览器手工试听确认。
 
 ---
 

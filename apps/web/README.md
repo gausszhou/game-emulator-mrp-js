@@ -22,7 +22,8 @@ MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允�
   （ADR-0014），Web 画布会呈现真实扩展绘制的画面，软键 / 方向 / OK / 指针事件会派发
   到真实扩展；Worker 通过 `glyphProvider` 用 `OffscreenCanvas` 生成 8x16 / 16x16 点阵
   字形，使没有包内 `system/gb16.uc2` 时也能显示中文文字（取决于宿主 CJK 字体）。
-  音频 / 网络槽与内部表 Lua C API 仍未完善；真实 ABI 的加载 / 调用 / 定时器计数
+  真实音频 / 震动槽 55–58 已接通（见下「整段音频与震动」条）；真实网络槽与内部表
+  Lua C API 仍未完善；真实 ABI 的加载 / 调用 / 定时器计数
   可在 `diagnostics().lua` 中查看。存档持久化已接入（见下「存档持久化」条）。
 - **存档持久化**：`sandboxStorage.ts` 的 `CachedSandboxStorage`（同步接口、异步落盘）
   按包内容 SHA-256 命名空间，经 OPFS → IndexedDB → 内存探测打开；Local 与 Worker
@@ -43,6 +44,22 @@ MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允�
   `audio/mrp-audio-processor.js` 的 `MrpAudioQueue` 处理欠载 / 上溢并定期回报统计；
   Worker 协议通过 `audio`（`ArrayBuffer` transfer）/ `audio-stop` /
   `audio-volume` / `audio-enabled` 传递音频与宿主开关。
+- **整段音频与震动**（[ADR-0026](../../docs/adr/0026-real-ext-audio-shake-port.md)）：
+  真实 `.ext` 的 `mr_playSound` / `mr_startShake` 等槽经 `RealExtAudioPort`
+  （`MrpSessionOptions.extAudio`）转发到宿主，`WebAudioSink` 的
+  `playSound` / `stopSound` / `startShake` / `stopShake` 用独立的
+  `AudioBufferSourceNode` 通道播放整段声音，不占用流式 PCM 队列：PCM(4) 按 8 kHz
+  16 位小端单声道同步建缓冲，WAV(1) / MP3(2) 经 `decodeAudioData` 异步解码，
+  MIDI(0) / AMR(3) 与未知类型在同步阶段即返回 `-1` 并计入 `clipFailed`；同类型重播先停旧声，
+  `loop` 透传；整段统计为 `clipStarted` / `clipFailed`，震动接受次数为
+  `shakeAccepted`（只统计 `ms>0` 且宿主返回 true 的启动，停震不计入）。两条宿主路径的
+  返回值语义不同：Local 与宿主同线程，`createLocalExtAudioPort` 把回调返回值
+  （含 `WebAudioSink` 的 `-1`）原样同步回给 Guest；Worker 跨线程拿不到解码结果，端口用
+  `isExtSoundPlayable`（`src/extSound.ts`）按类型同步拒绝 MIDI / AMR。协议新增
+  `ext-sound` / `ext-shake` 响应消息（播放数据经 transfer 回传）；宿主关闭音频时
+  播放 / 震动返回 `-1` 并补发停震，停声 / 停震仍幂等转发。
+  `mr_playSound` 的 `dataLen` 上限为 `maxInputBytes`（默认 256 KiB，8 kHz 16 位单声道
+  约 16 秒），超长会静默截断。
 - **界面**：默认只显示居中仿功能机手机外壳（CSS 绘制的屏幕、导航键、数字键盘与侧键）
   和顶部图标工具栏，顺序参考 `game-emulator-j2me-js`：选择文件 → 设置 → 功能机系统
   模式切换 → 主页（应用运行时）→ 截图 → 熄屏 → 全屏（浏览器支持时）。
