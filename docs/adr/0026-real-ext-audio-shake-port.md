@@ -3,6 +3,7 @@
 - 状态：接受
 - 日期：2026-12-24
 - 关联：补齐 [ADR-0013](./0013-real-ext-abi-runtime.md) / [ADR-0014](./0014-real-ext-graphics-input-bridge.md) 遗留的真实音频槽；不修改 [ADR-0008](./0008-async-network-and-web-audio.md) 的流式 PCM 通道与 [ADR-0020](./0020-real-ext-fake-network-and-pointer-reclaim.md) 的网络假成功
+- **部分修订**：[ADR-0027](./0027-host-side-smf-midi-synthesis.md) 改变了本文「MIDI(0) 同步返回 `MR_FAILED`」的结论——真实样本实测几乎只用 MIDI，宿主已自带 SMF 合成器，MIDI 现在可同步成功。AMR(3) 仍明确失败，端口形状、震动语义与 PCM / WAV / MP3 分发不变。
 
 ## 背景
 
@@ -32,7 +33,7 @@
 
 ### 2. Web 宿主用独立整段通道播放，不碰流式队列
 
-- `apps/web/src/audioOutput.ts` 的 `WebAudioSink` 新增 `playSound` / `stopSound` / `startShake` / `stopShake`，与流式 PCM 通道独立：整段声音走 `AudioBufferSourceNode` → 既有 `GainNode`（受宿主开关与音量共同控制），按 `type` 分发——PCM(4) 按 8 kHz 16 位小端单声道同步建缓冲（解码后由浏览器重采样到上下文采样率），WAV(1) / MP3(2) 经 `decodeAudioData` 异步解码后播放；MIDI(0) / AMR(3) / 未知类型浏览器无通用解码器，**类型在同步阶段即可判定，直接返回 `MR_FAILED(-1)`** 并计入 `clipFailed`，不假装播放。
+- `apps/web/src/audioOutput.ts` 的 `WebAudioSink` 新增 `playSound` / `stopSound` / `startShake` / `stopShake`，与流式 PCM 通道独立：整段声音走 `AudioBufferSourceNode` → 既有 `GainNode`（受宿主开关与音量共同控制），按 `type` 分发——PCM(4) 按 8 kHz 16 位小端单声道同步建缓冲（解码后由浏览器重采样到上下文采样率），WAV(1) / MP3(2) 经 `decodeAudioData` 异步解码后播放；MIDI(0) / AMR(3) / 未知类型浏览器没有内置解码器，**类型在同步阶段即可判定，直接返回 `MR_FAILED(-1)`** 并计入 `clipFailed`，不假装播放（MIDI 一项已被 [ADR-0027](./0027-host-side-smf-midi-synthesis.md) 改判为可播放，见文首「部分修订」；AMR 与未知类型仍按本文执行）。
 - 同 `type` 再次播放先停旧声；`loop` 参数透传给声源。空数据、宿主音频关闭、已释放时明确返回 `-1` 并计入 `clipFailed`；`stop()` / `setEnabled(false)` / `dispose()` 一并停掉全部整段声源。
 - 震动经可注入的 `AudioHost.vibrate`（默认 `navigator.vibrate`）：`startShake(ms)` 在 `ms>0` 时震动、`ms<=0` 时停震，`stopShake()` 恒停震；无震动硬件时返回值仍为 0（假装成功，桌面端常态），真实接受另以 `shakeAccepted` 计数——该计数只统计 `ms>0` 且 `vibrate` 返回 true 的**启动**，`ms<=0` 的停震不计入。`setEnabled(false)` 时停震。
 - 统计新增 `clipStarted` / `clipFailed` / `shakeAccepted`，与既有流式统计并列输出，供诊断区分两条音频路径。
@@ -64,9 +65,9 @@
 
 负面／代价：
 
-- WAV / MP3 路径的 `playSound` 同步返回 0 只表示“已受理”，实际解码失败在异步阶段才计入 `clipFailed`，Guest 无法在本次调用内感知失败——与参考固件的同步语义天然不一致，是异步解码的必然取舍，诊断计数可事后观察。MIDI / AMR / 未知类型不在此列：它们的不可播放性在同步阶段已确定，因此同步返回 `-1`。
+- WAV / MP3 路径的 `playSound` 同步返回 0 只表示“已受理”，实际解码失败在异步阶段才计入 `clipFailed`，Guest 无法在本次调用内感知失败——与参考固件的同步语义天然不一致，是异步解码的必然取舍，诊断计数可事后观察。MIDI / AMR / 未知类型不在此列：它们的不可播放性在同步阶段已确定，因此同步返回 `-1`（MIDI 经 ADR-0027 后已可播放，其余两类不变）。
 - PCM 固定按 8 kHz 单声道解码：若真实固件未来出现其他采样率 / 声道参数，当前分发会失真；参考签名无采样率参数，8 kHz 是其既定约定。
-- MIDI / AMR 游戏在浏览器内无声（明确失败），需要在引入解码器前接受该限制；不得为“不卡关”而改回假装成功播放，那会把“静默失败”伪装成“已播放”。
+- AMR 游戏在浏览器内无声（明确失败），需要在引入解码器前接受该限制；不得为“不卡关”而改回假装成功播放，那会把“静默失败”伪装成“已播放”。MIDI 的游戏内音乐已由 ADR-0027 的宿主侧合成器解决。
 - Worker 路径每段声音多一次整段拷贝 + transfer：长音频时主机侧峰值内存约翻倍；当前游戏音效为秒级以内的小缓冲，可接受。
 
 ## 被否决的备选
@@ -75,5 +76,5 @@
 | --- | --- |
 | 把整段声音塞进既有流式 PCM 管线（转码后写环形缓冲） | 流式接口要求 Guest 分片喂入且有队列上溢丢弃语义，整段一次性播放会被截断；且 MP3/WAV 转码需解码，放到核心层会把异步解码渗入同步 ABI |
 | 在核心层同步解码音频（WAV/PCM 解码器写进 `packages/mrp`） | 核心包须保持 DOM-free 且 Node 可测，在核心重写解码器成本高且与浏览器 `decodeAudioData` 双维护；宿主层解码即可满足播放 |
-| MIDI/AMR 也假装成功（返回 0） | Guest 会误以为已播放、走后续分支反而更难排查；明确失败 + `clipFailed` 计数让限制可观察（仅无端口核心路径保留假成功，那是未接入宿主时的兼容语义） |
+| MIDI/AMR 也假装成功（返回 0） | Guest 会误以为已播放、走后续分支反而更难排查；明确失败 + `clipFailed` 计数让限制可观察（仅无端口核心路径保留假成功，那是未接入宿主时的兼容语义）。MIDI 后来的真正解法是补合成器（ADR-0027），不是改成假装成功 |
 | 槽 55–58 维持空桩，只在 Web 层猜测意图 | 真实声音发不出是阶段 8 的实际缺口；猜测无法区分循环 / 停声 / 震动时长，端口转发的参数才是固件语义 |

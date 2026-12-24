@@ -58,7 +58,8 @@
    150 槽 ABI、图形 / 输入槽与 Web 显存 / 输入桥接已经接入（ADR-0012 / 0013 /
    0014）；下一步应补齐：
    - 真实网络槽与真实资源（BMP / MID 等）的语义对齐（真实音频 / 震动槽 55–58 已由
-     [ADR-0026](./adr/0026-real-ext-audio-shake-port.md) 接通，MIDI / AMR 仍缺浏览器解码器）；
+     [ADR-0026](./adr/0026-real-ext-audio-shake-port.md) 接通，MIDI 由宿主侧 SMF 合成器
+     渲染（[ADR-0027](./adr/0027-host-side-smf-midi-synthesis.md)），AMR 仍缺浏览器解码器）；
    - `_mr_c_internal_table` 的 Lua C API 函数项、证书校验与完整存档读写；
    - 继续利用 `ApiTracer` 的未注册跳板记录与 `recentCalls` 补齐真实固件函数指针表；
 2. **真实资源解码**：`bmp` / `bmp256` / `mid` 等资源目前按原始字节存入 VFS；需要

@@ -356,11 +356,22 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   `maxInputBytes`），读失败或端口抛错返回 `-1` 不中断 Guest，未注入端口时仍返回 0
   保持旧兼容语义。Web 宿主 `WebAudioSink` 以独立的 `AudioBufferSourceNode` 通道播放
   整段声音（PCM 按 8 kHz 16 位单声道同步建缓冲，WAV / MP3 经 `decodeAudioData` 异步
-  解码，MIDI / AMR 与未知类型同步返回 `-1` 并计入 `clipFailed`），震动经可注入的
+  解码，AMR 与未知类型同步返回 `-1` 并计入 `clipFailed`），震动经可注入的
   `AudioHost.vibrate`（默认 `navigator.vibrate`）；Worker 路径新增 `ext-sound` /
-  `ext-shake` 响应消息，以 transfer 回传整段数据，端口按类型同步拒绝 MIDI / AMR
+  `ext-shake` 响应消息，以 transfer 回传整段数据，端口按类型同步拒绝 AMR
   （`isExtSoundPlayable`），Local 路径直接注入同一组回调并把宿主返回值同步回给 Guest；
   `dataLen` 上限为 `maxInputBytes`（默认 256 KiB，8 kHz PCM 约 16 秒）；
+- **宿主侧 SMF / MIDI 合成**（[ADR-0027](./adr/0027-host-side-smf-midi-synthesis.md)）：
+  实测真实样本的 `mr_playSound` 全部是 `type=0` 且载荷为 `MThd` 开头的标准 MIDI，
+  浏览器又没有通用合成器，因此 `apps/web/src/midi/` 自带 `smf.ts`（有界解析：
+  chunk 长度先校验、VLQ ≤ 4 字节、轨道 / 事件 / 时长上限、running status 只在已读
+  状态字节时生效）与 `synth.ts`（确定性波表加法合成：GM 16 音色族映射 8 组谐波、
+  固定 ADSR、等功率声像、复音上限 32、默认最长 60 秒、峰值保护整体缩放）。两者都是
+  纯函数、不接触 DOM / Web Audio，因此留在 `apps/web` 而不进 `pal` / `core` /
+  `runtime` / `mrp`，依赖方向不变。`WebAudioSink.#startClip` 的 MIDI 分支同步渲染成
+  `AudioBuffer` 后走既有整段通道（采样率跟随 `AudioContext.sampleRate`），`loop`
+  照常透传；MIDI 因此从「同步 `-1`」改为「成功 0 / 失败 `-1`」，`App.vue` 的
+  `onExtSound` / `onExtShake` 也改为把端口返回值原样回传，失败可同步到 Guest；
 - **路径与存档**（[ADR-0015](./adr/0015-real-ext-paths-and-vfs-saves.md)）：
   `RealExtRuntime` 按 `c:/` 工作目录与 `mr_platEx(1204)` 的 `Y` / `Z` / `X` / `A` / `B` /
   `C` 语义解析文件槽路径（A/B 盘落到 `a/`、`b/` 前缀，`..` 不得逃出盘根）；
@@ -388,7 +399,8 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
 - 当前限制：真实网络能力、宿主对话框 / 菜单等 UI 槽（69–77 目前为占位）、
   `mr_transbitmapDraw` / `mr_drawRegion`（槽 147 / 148）与
   `_mr_c_internal_table` 的 Lua C API 函数项仍待补（真实音频 / 震动槽 55–58 已按
-  [ADR-0026](./adr/0026-real-ext-audio-shake-port.md) 接通，但 MIDI / AMR 无浏览器
+  [ADR-0026](./adr/0026-real-ext-audio-shake-port.md) 接通，MIDI 由宿主侧合成器
+  渲染（[ADR-0027](./adr/0027-host-side-smf-midi-synthesis.md)），仅 AMR 无浏览器
   解码器时明确失败）；会话执行后端已按
   [ADR-0023](./adr/0023-session-backend-unification.md) 统一为 `SessionBackend`：
   Lua 路径不再创建空闲合成 `AbiBridge` / `MrpRuntime`，`session.framebuffer` 绑定

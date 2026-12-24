@@ -11,9 +11,9 @@
 | 合成 `.mrp`（`main.bin` ARM 主程序） | ✅ 可运行 | `tests/fixtures/synthetic.mrp`、`apps/web/public/samples/hello.mrp`、`tests/fixtures/bench.mrp` |
 | Web 宿主 / Worker / Canvas / 输入 / 样本库 / 音频 / 网络 | ✅ 可用 | 阶段 6–7 实现；浏览器无头实测通过 |
 | `.mrp` 包结构解析（MRPG 头、CRC、条目表、gzip） | ✅ 可用 | 真实样本 `helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp` 均可解析并列出条目 |
-| 真实商业 MRP 应用启动（`start.mr`） | ⚠️ 部分 | 已实现 Lua 5.0 VM / 固件 API、真实 `.ext` 150 槽 ABI、真实图形 / 输入槽与 Web 显存 / 输入桥接（ADR-0012 / ADR-0013 / ADR-0014）；PvZ、反恐特警2、超级魂斗罗、幻想三国四个本地样本均可加载并进入 `running`（ADR-0016）；追加的本地样本 `490111_240x320_sanguo.mrp` 在补齐 `mr_platEx(1305)`、平台内存与私有加载器 cacheSync 装载后也可启动并运行（ADR-0022）；PvZ 可显示启动图 / `OURPALM` / 植物大战僵尸主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 输出真实脏帧；文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档可写入并在新会话中读到（ADR-0015）；Web 宿主已注入持久化 `SandboxStorage` 适配器（OPFS → IndexedDB → 内存，ADR-0025），刷新页面后存档可保留；真实 `.ext` 音频 / 震动槽 55–58 已接通 Web 整段播放与震动端口（ADR-0026，MIDI/AMR 明确失败）；真实网络、宿主 UI 与完整玩法仍未验证 |
-| 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 真实 150 槽 ABI 已可加载 / 执行 `mrc_loader.ext` 与 `cfunction.ext`，并由 cfunction 内部加载 `game.ext`；基础内存 / 字符串 / 文件 / 定时器 / MD5、`$` ram 文件同步 gzip、图形 / 输入槽 29 / 30 / 118–124 / 128 / 129 可用；文件槽按工作目录解析并共享会话 VFS（ADR-0015）；51–90 槽名已按参考固件更正，网络槽 81–90 在离线环境中假装成功、不再返回 `MR_FAILED`（ADR-0016 / ADR-0020）；真实扩展平台内存 `0x4000_0000`（2 MiB）、私有加载器在 cacheSync 阶段的镜像装载与 host / 扩展双堆 arena 已补齐（ADR-0022）；震动 / 整段声音槽 55–58 已接通（核心同步端口转发 + WebAudioSink 整段通道 + `navigator.vibrate`，WAV / MP3 / PCM 可播，MIDI / AMR 明确失败，ADR-0026）；宿主对话框与菜单 UI、槽 147 / 148、Lua C API 内部表项与证书校验未补齐 |
-| 真实 HLE API 覆盖 | ⚠️ 部分 | 合成路径 33 个 HLE API；真实路径按 150 槽 ABI 实现基础槽、图形 / 输入槽、网络 / 菜单等占位槽（ADR-0016）；`mr_platEx(1204)` 已实现路径切换 / 查询、`mr_platEx(1305)` 已实现盘符容量查询，文件槽接入会话 VFS；伤害震动 / 整段声音槽 55–58 已接通（ADR-0026），网络真实能力与部分图形扩展槽仍为占位；追踪器可记录真实槽号并映射已登记名称 |
+| 真实商业 MRP 应用启动（`start.mr`） | ⚠️ 部分 | 已实现 Lua 5.0 VM / 固件 API、真实 `.ext` 150 槽 ABI、真实图形 / 输入槽与 Web 显存 / 输入桥接（ADR-0012 / ADR-0013 / ADR-0014）；PvZ、反恐特警2、超级魂斗罗、幻想三国四个本地样本均可加载并进入 `running`（ADR-0016）；追加的本地样本 `490111_240x320_sanguo.mrp` 在补齐 `mr_platEx(1305)`、平台内存与私有加载器 cacheSync 装载后也可启动并运行（ADR-0022）；PvZ 可显示启动图 / `OURPALM` / 植物大战僵尸主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 输出真实脏帧；文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档可写入并在新会话中读到（ADR-0015）；Web 宿主已注入持久化 `SandboxStorage` 适配器（OPFS → IndexedDB → 内存，ADR-0025），刷新页面后存档可保留；真实 `.ext` 音频 / 震动槽 55–58 已接通 Web 整段播放与震动端口（ADR-0026），真实样本下发的 MIDI（SMF）由宿主侧合成器渲染后播放（ADR-0027，AMR 仍明确失败）；真实网络、宿主 UI 与完整玩法仍未验证 |
+| 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 真实 150 槽 ABI 已可加载 / 执行 `mrc_loader.ext` 与 `cfunction.ext`，并由 cfunction 内部加载 `game.ext`；基础内存 / 字符串 / 文件 / 定时器 / MD5、`$` ram 文件同步 gzip、图形 / 输入槽 29 / 30 / 118–124 / 128 / 129 可用；文件槽按工作目录解析并共享会话 VFS（ADR-0015）；51–90 槽名已按参考固件更正，网络槽 81–90 在离线环境中假装成功、不再返回 `MR_FAILED`（ADR-0016 / ADR-0020）；真实扩展平台内存 `0x4000_0000`（2 MiB）、私有加载器在 cacheSync 阶段的镜像装载与 host / 扩展双堆 arena 已补齐（ADR-0022）；震动 / 整段声音槽 55–58 已接通（核心同步端口转发 + WebAudioSink 整段通道 + `navigator.vibrate`，WAV / MP3 / PCM / MIDI 可播，AMR 明确失败，ADR-0026 / ADR-0027）；宿主对话框与菜单 UI、槽 147 / 148、Lua C API 内部表项与证书校验未补齐 |
+| 真实 HLE API 覆盖 | ⚠️ 部分 | 合成路径 33 个 HLE API；真实路径按 150 槽 ABI 实现基础槽、图形 / 输入槽、网络 / 菜单等占位槽（ADR-0016）；`mr_platEx(1204)` 已实现路径切换 / 查询、`mr_platEx(1305)` 已实现盘符容量查询，文件槽接入会话 VFS；伤害震动 / 整段声音槽 55–58 已接通（ADR-0026），其中 MIDI 由宿主侧 SMF 合成器渲染（ADR-0027），网络真实能力与部分图形扩展槽仍为占位；追踪器可记录真实槽号并映射已登记名称 |
 | 真实输入键码 / 存档路径 / 资源格式（BMP/MID 等） | ⚠️ 部分 | 真实输入已按 Mythroad `mr_c_event_st` 映射（软键 / 方向 / OK / 指针，PvZ 主菜单已响应）；BMP 等资源仍以原始字节读取，由游戏自行解码；PvZ 存档文件名 / 槽位元数据读写已小范围验证，Web 刷新持久化已由宿主适配器与回归测试覆盖（ADR-0025），完整读档进入关卡未验证；真实字体可由 Web `OffscreenCanvas` 提供者或包内 `system/gb16.uc2` 提供，Node 无提供者且无字库时文字为空 |
 
 ## 2. 真实样本追踪记录（本地 `.tmp/`，不提交）
@@ -170,11 +170,20 @@
 - 真实音频 / 震动槽 55–58 已接通（ADR-0026）：`RealExtRuntime` 新增同步
   `RealExtAudioPort`，槽处理器转发参数、读 Guest 内存，端口抛错 / 读失败返回 `-1` 不中断
   Guest，未注入端口时仍假装成功；`WebAudioSink` 以独立 `AudioBufferSourceNode` 通道播放
-  PCM/WAV/MP3，MIDI/AMR/未知类型**同步返回 `-1`**（不假装播放），震动经
+  PCM/WAV/MP3，AMR/未知类型**同步返回 `-1`**（不假装播放），震动经
   `navigator.vibrate`；Worker 路径经 `ext-sound` / `ext-shake` transfer 消息回主线程，端口按
-  类型同步拒绝 MIDI/AMR，Local 路径同线程把宿主返回值原样透传，宿主音频关闭时播放 / 震动
+  类型同步拒绝 AMR，Local 路径同线程把宿主返回值原样透传，宿主音频关闭时播放 / 震动
   返回 `-1` 并停声停震。ARM 回归与宿主 Fake 测试覆盖转发、循环、停声、解码失败与无端口兼容；
   `dataLen` 上限为 `maxInputBytes`（默认 256 KiB，8 kHz PCM 约 16 秒）；
+- 真实样本的音乐实测全部是 MIDI（`type=0`，载荷以 `MThd` 开头），因此宿主自带
+  SMF 解析与离线合成（ADR-0027）：`apps/web/src/midi/smf.ts` 有界解析（轨道 / 事件 /
+  时长上限、VLQ ≤ 4 字节、chunk 长度先校验），`synth.ts` 以确定性波表加法合成渲染成
+  两条 Float32 声道（GM 16 个音色族 → 8 组谐波、固定 ADSR、等功率声像、复音上限 32、
+  默认最长 60 秒），再由 `WebAudioSink` 当普通整段缓冲经 `AudioBufferSourceNode` 播放，
+  `loop` 照常透传。MIDI 因此从「同步 `-1`」改为「解析 / 渲染成功返回 0、失败返回 `-1`」，
+  `isExtSoundPlayable` 纳入 MIDI；AMR(3) 与未知类型仍明确失败。实测渲染成本：545 B /
+  61 音符 / 7.3 秒曲目 36 ms，10873 B / 1319 音符 / 41.3 秒曲目 205 ms（44.1 kHz）；
+  `App.vue` 的 `onExtSound` / `onExtShake` 现在把端口返回值原样回传，MIDI 失败可同步到 Guest；
 - 仍缺：真实网络能力（81–90 目前为离线假成功占位，见 ADR-0020）、宿主菜单 / 对话框 /
   编辑框 UI（69–77 为占位）、槽 147 / 148（`mr_transbitmapDraw` / `mr_drawRegion`）、
   内部表 Lua C API 函数项、真实证书校验与 `mr_plat(1106)` 语义；`_strCom(500–502)`
@@ -278,7 +287,8 @@ done
    已接入 `MrpSession`（ADR-0012 / ADR-0013），真实图形 / 输入槽与 Web 显存 / 输入桥接
    也已接入（ADR-0014）；PvZ 可显示主菜单并响应软键 / 指针输入，反恐特警2 / 超级
    魂斗罗 / 幻想三国在提高启动 / 帧预算并补槽表后也可加载并运行（ADR-0016）。真实
-   整段音频 / 震动槽 55–58 已接通 Web 播放与震动端口（ADR-0026，MIDI/AMR 明确失败），
+   整段音频 / 震动槽 55–58 已接通 Web 播放与震动端口（ADR-0026），真实样本下发的
+   MIDI 由宿主侧 SMF 合成器渲染后播出（ADR-0027），仅 AMR 明确失败，
    真实网络能力、宿主 UI 槽、槽 147 / 148、内部表 Lua C API 函数项与证书校验仍未实现；
    存档读写与完整玩法未验证。
    文件槽路径与存档写入已接入会话 VFS（ADR-0015），PvZ 存档可跨同一份 VFS 读取，

@@ -37,7 +37,7 @@
 > （[ADR-0016](./docs/adr/0016-startup-budget-and-real-ext-slot-table.md)）；追加的本地样本
 > `490111_240x320_sanguo.mrp` 在补齐 `mr_platEx(1305)`、平台内存、host / 扩展双堆 arena
 > 与私有加载器 cacheSync 装载后可启动并持续运行（[ADR-0022](./docs/adr/0022-real-ext-platform-memory-and-private-loader.md)）；
-> 会话执行后端已按 [ADR-0023](./docs/adr/0023-session-backend-unification.md) 统一，Lua 路径不再创建空闲合成 runtime 且只保留一个 Unicorn 实例；真实 `.ext` 音频 / 震动槽 55–58 已按 [ADR-0026](./docs/adr/0026-real-ext-audio-shake-port.md) 接通（整段 WAV / MP3 / PCM 播放与 `navigator.vibrate`），真实网络能力、宿主 UI 槽、内部表 Lua C API 与证书校验等仍未补齐；阶段 8 保持部分完成，
+> 会话执行后端已按 [ADR-0023](./docs/adr/0023-session-backend-unification.md) 统一，Lua 路径不再创建空闲合成 runtime 且只保留一个 Unicorn 实例；真实 `.ext` 音频 / 震动槽 55–58 已按 [ADR-0026](./docs/adr/0026-real-ext-audio-shake-port.md) 接通（整段 WAV / MP3 / PCM 播放与 `navigator.vibrate`），真实样本下发的 MIDI 由宿主侧 SMF 解析与离线合成渲染后播出（[ADR-0027](./docs/adr/0027-host-side-smf-midi-synthesis.md)），真实网络能力、宿主 UI 槽、内部表 Lua C API 与证书校验等仍未补齐；阶段 8 保持部分完成，
 > 验收缺口见 [ROADMAP.md](./ROADMAP.md) 与
 > [COMPATIBILITY.md](./COMPATIBILITY.md)。
 >
@@ -100,7 +100,9 @@
   （[ADR-0025](./docs/adr/0025-web-host-sandbox-storage-persistence.md)），另带可选的 vConsole 调试面板；网络
   通过 WebSocket 异步驱动并触发 Guest 网络事件回调，音频通过 Web Audio + AudioWorklet
   播放并处理欠载 / 上溢，真实 `.ext` 的整段声音（WAV / MP3 / PCM）与震动另走独立
-  通道（[ADR-0026](./docs/adr/0026-real-ext-audio-shake-port.md)）；详见
+  通道（[ADR-0026](./docs/adr/0026-real-ext-audio-shake-port.md)），真实样本下发的
+  MIDI 由宿主侧 SMF 合成器渲染后播放
+  （[ADR-0027](./docs/adr/0027-host-side-smf-midi-synthesis.md)）；详见
   [apps/web/README.md](./apps/web/README.md)。
 - **Host → Guest**：保存现场、注入参数、LR 指向哨兵地址 `0x0001_FFFF`，回调返回命中哨兵即停止本轮执行；同一时刻仅允许一层重入，其余事件排队。
 - **虚拟内存**：零页不映射用于捕获空指针；代码与 `.ext` 区 RWX；独立 RGB565 显存区；堆区与向下增长栈区。

@@ -50,16 +50,27 @@ MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允�
   `playSound` / `stopSound` / `startShake` / `stopShake` 用独立的
   `AudioBufferSourceNode` 通道播放整段声音，不占用流式 PCM 队列：PCM(4) 按 8 kHz
   16 位小端单声道同步建缓冲，WAV(1) / MP3(2) 经 `decodeAudioData` 异步解码，
-  MIDI(0) / AMR(3) 与未知类型在同步阶段即返回 `-1` 并计入 `clipFailed`；同类型重播先停旧声，
+  MIDI(0) 由宿主侧 SMF 合成器渲染成缓冲后播放（见下条），AMR(3) 与未知类型在同步阶段
+  即返回 `-1` 并计入 `clipFailed`；同类型重播先停旧声，
   `loop` 透传；整段统计为 `clipStarted` / `clipFailed`，震动接受次数为
   `shakeAccepted`（只统计 `ms>0` 且宿主返回 true 的启动，停震不计入）。两条宿主路径的
   返回值语义不同：Local 与宿主同线程，`createLocalExtAudioPort` 把回调返回值
   （含 `WebAudioSink` 的 `-1`）原样同步回给 Guest；Worker 跨线程拿不到解码结果，端口用
-  `isExtSoundPlayable`（`src/extSound.ts`）按类型同步拒绝 MIDI / AMR。协议新增
+  `isExtSoundPlayable`（`src/extSound.ts`）按类型同步拒绝 AMR。协议新增
   `ext-sound` / `ext-shake` 响应消息（播放数据经 transfer 回传）；宿主关闭音频时
   播放 / 震动返回 `-1` 并补发停震，停声 / 停震仍幂等转发。
   `mr_playSound` 的 `dataLen` 上限为 `maxInputBytes`（默认 256 KiB，8 kHz 16 位单声道
   约 16 秒），超长会静默截断。
+- **宿主侧 MIDI 合成**（[ADR-0027](../../docs/adr/0027-host-side-smf-midi-synthesis.md)）：
+  实测真实样本的 `mr_playSound` 全部是 `type=0` 且载荷为 `MThd` 开头的标准 SMF，
+  浏览器又没有通用 MIDI 合成器，因此 `src/midi/smf.ts` 做有界解析（chunk 长度先校验、
+  VLQ ≤ 4 字节、轨道 / 事件 / 时长上限、running status 只在已读状态字节时生效），
+  `src/midi/synth.ts` 以确定性波表加法合成渲染两条 Float32 声道（GM 16 音色族 → 8 组
+  谐波、固定 ADSR、等功率声像、复音上限 32、默认最长 60 秒、峰值保护整体缩放）。
+  两者都是纯函数、不接触 DOM / Web Audio，可在 Node 中精确断言；`WebAudioSink`
+  同步渲染成 `AudioBuffer` 后走既有整段通道，`loop` 照常透传，MIDI 因此从「同步 `-1`」
+  改为「成功 0 / 失败 `-1`」。实测渲染成本：545 B / 61 音符 / 7.3 秒曲目约 36 ms，
+  10873 B / 1319 音符 / 41.3 秒曲目约 205 ms（44.1 kHz）。
 - **界面**：默认只显示居中仿功能机手机外壳（CSS 绘制的屏幕、导航键、数字键盘与侧键）
   和顶部图标工具栏，顺序参考 `game-emulator-j2me-js`：选择文件 → 设置 → 功能机系统
   模式切换 → 主页（应用运行时）→ 截图 → 熄屏 → 全屏（浏览器支持时）。

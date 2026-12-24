@@ -6,7 +6,7 @@
 
 用 TypeScript 实现的 Mythroad Runtime Platform（MRP）模拟器，仅支持 Web 宿主（浏览器），pnpm workspace 管理。
 
-**当前状态：阶段 0–7 与 9 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化，以及契约 / golden / 许可证头 / 畸形输入测试、CI 与 Pages 部署、`NOTICE` 与扩展边界文档已落地；真实商业样本的 `start.mr` 为 Mythroad Lua 5.0 字节码，已实现 chunk 解析 / Lua VM / 基础标准库 / 固件 API 层（ADR-0012）；真实 `.ext` 150 槽 ABI、`MrpSession` Lua 路径、真实图形 / 输入槽、真实显存到 Web 帧缓冲的桥接与浏览器字形提供者已接入（ADR-0013 / ADR-0014），`pnpm e2e:real` 可启动 PvZ `start.mr`、显示主菜单并响应输入；真实 `.ext` 音频 / 震动槽 55–58 已接通（ADR-0026），网络槽、内部表 Lua C API 函数项与证书校验等尚未完成（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
+**当前状态：阶段 0–7 与 9 已完成，阶段 8 部分完成**：workspace 六包骨架、CI、Unicorn 2.1.4 ARM 单架构 Wasm（vendored）、CPU 后端封装、`core` 的虚拟内存 / 双向 ABI 桥接 / 重入队列、`.mrp` 包解析 / VFS / `.ext` 模块加载、`runtime` 的 HLE 服务与 `MrpRuntime`、`MrpSession` 主循环、Vue Web 宿主（Canvas / 输入 / 样本库 / Web Worker 会话 / 诊断 / Pages 部署）、异步网络事件与 Web Audio / AudioWorklet 输出、黑盒 API 追踪器、性能基线与显存回写优化，以及契约 / golden / 许可证头 / 畸形输入测试、CI 与 Pages 部署、`NOTICE` 与扩展边界文档已落地；真实商业样本的 `start.mr` 为 Mythroad Lua 5.0 字节码，已实现 chunk 解析 / Lua VM / 基础标准库 / 固件 API 层（ADR-0012）；真实 `.ext` 150 槽 ABI、`MrpSession` Lua 路径、真实图形 / 输入槽、真实显存到 Web 帧缓冲的桥接与浏览器字形提供者已接入（ADR-0013 / ADR-0014），`pnpm e2e:real` 可启动 PvZ `start.mr`、显示主菜单并响应输入；真实 `.ext` 音频 / 震动槽 55–58 已接通（ADR-0026），真实样本的 MIDI(0) 音乐已由宿主侧 SMF 合成器渲染播出（ADR-0027），网络槽、内部表 Lua C API 函数项与证书校验等尚未完成（见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。
 
 ## 必读文档与决策
 
@@ -41,6 +41,7 @@
   - [ADR-0024](docs/adr/0024-os-canvas-renderer.md)：OS 界面改用 zrender Canvas 渲染（搬骨架，不搬包）
   - [ADR-0025](docs/adr/0025-web-host-sandbox-storage-persistence.md)：Web 宿主 SandboxStorage 持久化适配器（内存缓存 + 异步落盘）
   - [ADR-0026](docs/adr/0026-real-ext-audio-shake-port.md)：真实 `.ext` 音频 / 震动端口（核心同步转发 + Web 整段播放）
+  - [ADR-0027](docs/adr/0027-host-side-smf-midi-synthesis.md)：宿主侧 SMF / MIDI 合成（真实 `.ext` 音乐从「明确失败」改为「可播放」）
 - 修改既有架构决策时**新增 ADR**并更新 `docs/adr/README.md`，不要原地重写历史 ADR；同步更新 `DESIGN_ARCH.md` 对应段落。
 
 ## 硬边界

@@ -74,7 +74,9 @@ Lua / 真实 ABI 路径沿用相同的生命周期与帧计数，但由 `LuaSess
 `session.framebuffer`，因此 `frame.dirtyRegion` 与 Web / Worker 帧像素来自真实显存，
 且每个 Lua 会话不再额外创建空闲合成 runtime（[ADR-0023](../../docs/adr/0023-session-backend-unification.md)）。
 音频 / 震动槽 55–58 已由 [ADR-0026](../../docs/adr/0026-real-ext-audio-shake-port.md)
-接通（经 `extAudio` 端口转发给宿主），网络槽与 `_mr_c_internal_table` 的 Lua C API
+接通（经 `extAudio` 端口转发给宿主）；MIDI 载荷的合成在宿主侧完成
+（[ADR-0027](../../docs/adr/0027-host-side-smf-midi-synthesis.md)），核心包不参与。
+网络槽与 `_mr_c_internal_table` 的 Lua C API
 仍待补。传入带 `SandboxStorage`
 的 `vfs` 时，真实文件槽与 Lua 文件库共用它并写穿持久化，因此存档可跨会话保留；省略时
 使用仅本次会话有效的内存 VFS。
