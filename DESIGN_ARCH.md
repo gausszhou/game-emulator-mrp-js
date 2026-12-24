@@ -209,13 +209,17 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   （状态 / 帧数 / FPS / 后端 / 音频 / 离线 / 模式 / 视图）保留在无障碍隐藏区并继续
   暴露既有 `data-testid`，提示以底部 toast 呈现；
 - **仿功能机 OS 模式**（[ADR-0017](./adr/0017-feature-phone-os-mode.md) /
-  [ADR-0018](./adr/0018-feature-phone-mode-default.md)）：宿主默认开启的功能机系统
+  [ADR-0018](./adr/0018-feature-phone-mode-default.md) /
+  [ADR-0024](./adr/0024-os-canvas-renderer.md)）：宿主默认开启的功能机系统
   桌面层（[ADR-0021](./adr/0021-feature-phone-home-toolbar-settings.md)）：默认先进入
   带时钟 / 日期的手机主页，左软键 / OK 进入九宫格应用列表、右软键进入应用商店；样本库
   中的 `.mrp` 作为已安装应用，应用仍经既有 `loadBytes()` / `MrpSession` 管线启动，
-  运行期间按键照常进入 Guest，工具栏主页按钮或应用退出返回手机主页。桌面逻辑在
-  `apps/web/src/os/shell.ts` 中保持 DOM-free 可测试，键盘采集通过 `interceptKey`
-  回调让宿主优先消费桌面按键；不新增核心或 `.ext` 接口；
+  运行期间按键照常进入 Guest，工具栏主页按钮或应用退出返回手机主页。OS 界面由
+  `apps/web/src/os/` 内的纯快照（`snapshot.ts`）、纯布局（`layout.ts`）与
+  zrender Canvas 渲染器（`renderer.ts`）合成到同一块屏幕 Canvas（见 ADR-0024，
+  替代原 Vue DOM 叠层）；`shell.ts`／`store.ts` 纯逻辑继续 DOM-free 可测试，
+  键盘采集通过 `interceptKey` 回调让宿主优先消费桌面按键；不新增核心或 `.ext` 接口，
+  也不新增 workspace 包；
 - **在线应用商店**（[ADR-0019](./adr/0019-online-app-store.md)）：OS 桌面固定提供
   “应用商店”入口，预置五个在线 `.mrp` 地址，用户在手机屏幕内按条下载并写入样本库，
   支持安装中 / 已安装 / 失败重试状态与安装后打开；目录与状态逻辑位于

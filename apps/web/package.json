@@ -14,7 +14,8 @@
   "dependencies": {
     "@gausszhou/mrp": "workspace:*",
     "vconsole": "catalog:",
-    "vue": "catalog:"
+    "vue": "catalog:",
+    "zrender": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

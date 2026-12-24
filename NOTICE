@@ -157,7 +157,49 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ===============================================================================
-7. 开发与构建工具（不随发布产物运行，仅用于构建 / 类型检查 / 测试）
+7. zrender 6.1.0（OS 桌面 Canvas 渲染器，随 apps/web 构建产物分发）
+===============================================================================
+来源：
+  - https://github.com/apache/echarts （zrender 为 ECharts 的二维渲染引擎）
+  - 版本：6.1.0（由 pnpm-workspace.yaml 的 catalog 与 pnpm-lock.yaml 固定）
+  - 许可证：BSD 3-Clause
+
+apps/web/src/os/renderer.ts 显式引入 zrender 并挂到宿主屏幕 Canvas 上，绘制
+功能机 OS 桌面、应用列表、应用商店与软键菜单（见 ADR-0024）。随附许可证
+文本如下：
+
+BSD 3-Clause License
+
+Copyright (c) 2017, Baidu Inc.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+===============================================================================
+8. 开发与构建工具（不随发布产物运行，仅用于构建 / 类型检查 / 测试）
 ===============================================================================
 版本由 pnpm-workspace.yaml 的 catalog 与 pnpm-lock.yaml 固定：
   - TypeScript（Apache-2.0）：https://github.com/microsoft/TypeScript
@@ -169,7 +211,7 @@ THE SOFTWARE.
   - pnpm（MIT）：https://github.com/pnpm/pnpm
 
 ===============================================================================
-8. GPLv2 源文件声明规范
+9. GPLv2 源文件声明规范
 ===============================================================================
 仓库内自有源码（.ts / .js / .mjs / .cjs / .vue / .css，包括测试、脚本与配置）
 均在文件头包含 GPLv2 声明块（“本文件是自由软件……GNU 通用公共许可证（第 2 版

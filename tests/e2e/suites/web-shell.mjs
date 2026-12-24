@@ -40,6 +40,11 @@ async function textOf(client, selector) {
   );
 }
 
+/** 隐藏区视图镜像表达式（ADR-0024）：e2e 不再依赖已删除的 DOM 壳选择器。 */
+function OS_VIEW(view) {
+  return `document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "${view}"`;
+}
+
 const CANVAS_HAS_CONTENT = `(() => {
   const canvas = document.querySelector('[data-testid="screen"]');
   if (canvas === null) return false;
@@ -72,9 +77,10 @@ export default {
     await client.navigate(web.url);
 
     await client.waitFor(
-      `document.readyState === "complete" && !!document.querySelector('[data-testid="os-home-screen"]')`,
+      `document.readyState === "complete" && ${OS_VIEW("home")}`,
       "默认进入功能机主页",
     );
+    await client.waitFor(CANVAS_HAS_CONTENT, "主页经 Canvas 呈现后有非黑像素");
     await client.waitFor(
       `document.querySelector('[data-testid="ui-mode"]')?.textContent?.trim() === "功能机系统模式"`,
       "默认模式为功能机系统模式",
@@ -96,11 +102,15 @@ export default {
     // 左软键进入应用列表
     await pressKey(client, "F1");
     await client.waitFor(
-      `!!document.querySelector('.os-shell__grid')`,
+      `document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "apps"`,
       "进入应用列表",
     );
     let apps = await client.evaluate(
-      `[...document.querySelectorAll('.os-app__name')].map((el) => el.textContent?.trim())`,
+      `(() => {
+        const text = document.querySelector('[data-testid="os-state"]')?.textContent ?? "";
+        const match = text.match(/apps=([^ ]*)/);
+        return match === null || match[1] === "" ? [] : match[1].split(",");
+      })()`,
     );
     ctx.check(
       "应用列表默认只包含应用商店",
@@ -108,14 +118,19 @@ export default {
       apps,
     );
 
-    // 商店入口与预置目录
-    await click(client, '[data-testid="os-app-0"]');
-    await client.waitFor(`!!document.querySelector('.os-store')`, "进入应用商店");
-    const store = await client.evaluate(`[...document.querySelectorAll('.os-store-item')].map((el) => ({
-      name: el.querySelector('.os-store-item__name')?.textContent?.trim(),
-      status: el.querySelector('.os-store-item__status')?.textContent?.trim(),
-      action: el.querySelector('.os-store-item__action')?.textContent?.trim(),
-    }))`);
+    // 商店入口与预置目录：方向键已停在首项（应用商店），Enter 确认进入商店
+    await pressKey(client, "Enter");
+    await client.waitFor(`document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "store"`, "进入应用商店");
+    await client.waitFor(CANVAS_HAS_CONTENT, "商店经 Canvas 呈现后有非黑像素");
+    const store = await client.evaluate(`(() => {
+      const text = document.querySelector('[data-testid="os-state"]')?.textContent ?? "";
+      const match = text.match(/store=([^ ]*)/);
+      if (match === null || match[1] === "") return [];
+      return match[1].split(",").map((item) => {
+        const parts = item.split(":");
+        return { name: parts[0], status: parts[1], action: parts[2] };
+      });
+    })()`);
     ctx.check(
       "应用商店预置目录顺序与条目正确",
       JSON.stringify(store.map((item) => item.name)) === JSON.stringify(STORE_NAMES),
@@ -127,17 +142,17 @@ export default {
       store,
     );
     ctx.check(
-      "商店右软键提示为返回",
-      (await textOf(client, ".os-shell__softbar")).includes("返回"),
+      "商店镜像包含默认选中首项",
+      (await textOf(client, '[data-testid="os-state"]')).includes("selectedStore=0"),
     );
     await client.captureScreenshot(join(ctx.outDir, "02-store.png"));
 
     // 右软键返回应用列表，返回键再回到主页
     await pressKey(client, "F2");
-    await client.waitFor(`!!document.querySelector('.os-shell__grid')`, "从商店返回应用列表");
+    await client.waitFor(`document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "apps"`, "从商店返回应用列表");
     await pressKey(client, "Escape");
     await client.waitFor(
-      `!!document.querySelector('[data-testid="os-home-screen"]')`,
+      `document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "home"`,
       "从应用列表返回主页",
     );
 
@@ -148,9 +163,13 @@ export default {
       "导入 hello.mrp 成功",
     );
     await pressKey(client, "F1");
-    await client.waitFor(`!!document.querySelector('.os-shell__grid')`, "导入后进入应用列表");
+    await client.waitFor(`document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "apps"`, "导入后进入应用列表");
     apps = await client.evaluate(
-      `[...document.querySelectorAll('.os-app__name')].map((el) => el.textContent?.trim())`,
+      `(() => {
+        const text = document.querySelector('[data-testid="os-state"]')?.textContent ?? "";
+        const match = text.match(/apps=([^ ]*)/);
+        return match === null || match[1] === "" ? [] : match[1].split(",");
+      })()`,
     );
     ctx.check(
       "导入的 hello 应用出现在桌面列表",
@@ -158,16 +177,15 @@ export default {
       apps,
     );
 
-    // 从桌面启动 hello，验证 Worker 会话、帧循环与 Canvas 输出
-    const launched = await client.evaluate(`(() => {
-      const button = [...document.querySelectorAll('.os-app')].find(
-        (el) => el.querySelector('.os-app__name')?.textContent?.trim() === "hello"
-      );
-      if (button === undefined) return false;
-      button.click();
-      return true;
-    })()`);
-    ctx.check("点击 hello 应用", launched);
+    // 从桌面启动 hello，验证 Worker 会话、帧循环与 Canvas 输出：
+    // 当前停在首项（应用商店），右移一格到 hello 后 Enter 确认启动。
+    await pressKey(client, "ArrowRight");
+    await client.waitFor(
+      `document.querySelector('[data-testid="os-state"]')?.textContent?.includes("selectedApp=1") === true`,
+      "已选中 hello 应用",
+    );
+    await pressKey(client, "Enter");
+    ctx.check("确认启动 hello 应用", true);
     await client.waitFor(
       `document.querySelector('[data-testid="state"]')?.textContent?.trim() === "运行中"`,
       "hello 应用进入运行态",
@@ -204,7 +222,7 @@ export default {
     // 返回主页停止应用
     await click(client, '[data-testid="os-home"]');
     await client.waitFor(
-      `!!document.querySelector('[data-testid="os-home-screen"]')`,
+      `document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "home"`,
       "返回功能机主页",
     );
 
@@ -275,8 +293,9 @@ export default {
       "切换到直接模式",
     );
     ctx.check(
-      "直接模式下不显示功能机桌面",
-      !(await client.evaluate(`!!document.querySelector('[data-testid="os-home-screen"]')`)),
+      "直接模式下视图镜像为 direct",
+      (await client.evaluate(`document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "direct"`)) &&
+        (await textOf(client, '[data-testid="os-state"]')) === "view=direct",
     );
     await click(client, '[data-testid="mode-os"]');
     await client.waitFor(
@@ -284,7 +303,7 @@ export default {
       "切回功能机系统模式",
     );
     await client.waitFor(
-      `!!document.querySelector('[data-testid="os-home-screen"]')`,
+      `document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "home"`,
       "切回后显示功能机主页",
     );
     await click(client, '[data-testid="close-settings"]');

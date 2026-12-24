@@ -132,6 +132,14 @@ const BROWSER_GLOBALS = new RegExp(
     ")\\b",
 );
 
+/** 裸说明符的包名：`@scope/pkg/sub` 取前两段，其余取首段。 */
+function barePackageName(specifier: string): string {
+  const parts = specifier.split("/");
+  return specifier.startsWith("@") && parts.length > 1
+    ? `${parts[0]}/${parts[1]}`
+    : parts[0]!;
+}
+
 function workspaceTarget(specifier: string): string | undefined {
   return Object.entries(SCOPED_NAMES).find(
     ([, scoped]) => specifier === scoped || specifier.startsWith(`${scoped}/`),
@@ -170,7 +178,7 @@ function sourceViolations(key: string): string[] {
       if (!specifier.startsWith(".")) {
         // 外部依赖只能来自本包 package.json 已声明的依赖
         //（pal / unicorn / core 等核心包没有外部依赖，因此等价于完全禁止）。
-        if (!declaredDependencies.has(specifier)) {
+        if (!declaredDependencies.has(barePackageName(specifier))) {
           violations.push(
             `${rel}:${line} ${key}/src 使用了未声明依赖 "${specifier}"`,
           );

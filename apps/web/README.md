@@ -59,10 +59,13 @@ MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允�
   返回键回手机主页。应用运行时隐藏桌面并照常把按键送入 Guest；工具栏「主页」按钮停止
   当前会话返回主页，应用退出时自动回主页。应用列表下导入 `.mrp` 只安装到样本库、
   不自动启动；直接模式不再自动加载示例，通过拖入或工具栏选择文件。纯逻辑位于
-  `src/os/shell.ts`，决策见
+  `src/os/shell.ts`；OS 界面由 `src/os/snapshot.ts`（只读快照）、
+  `src/os/layout.ts`（纯布局）与 `src/os/renderer.ts`（zrender Canvas 渲染器，
+  与 Guest 帧同属一块屏幕 Canvas，点击只发语义意图）实现，决策见
   [ADR-0017](../../docs/adr/0017-feature-phone-os-mode.md) 与
   [ADR-0018](../../docs/adr/0018-feature-phone-mode-default.md)、
-  [ADR-0021](../../docs/adr/0021-feature-phone-home-toolbar-settings.md)。
+  [ADR-0021](../../docs/adr/0021-feature-phone-home-toolbar-settings.md)、
+  [ADR-0024](../../docs/adr/0024-os-canvas-renderer.md)。
 - **在线应用商店**：应用列表固定提供「应用商店」入口（`source.kind = "store"`），
   手机主页右软键也可直接进入，预置反恐
   特警2、植物大战僵尸、幻想三国、生化之战、超级魂斗罗五个在线 `.mrp` 地址（见

@@ -37,8 +37,6 @@ import {
   type SampleSummary,
 } from "./storage.ts";
 import {
-  appGlyph,
-  appHue,
   buildOsApps,
   formatOsClock,
   formatOsDate,
@@ -57,11 +55,16 @@ import {
 } from "./os/mode.ts";
 import {
   OS_STORE_APPS,
-  storeActionText,
   storeInstallPhase,
-  storeStatusText,
   type StoreAppEntry,
 } from "./os/store.ts";
+import {
+  buildOsSnapshot,
+  osSnapshotStateText,
+  type OsShellIntent,
+  type OsShellSnapshot,
+} from "./os/snapshot.ts";
+import { OsCanvasRenderer } from "./os/renderer.ts";
 import {
   WorkerEmulatorClient,
   type ClientCallbacks,
@@ -240,6 +243,7 @@ const keymapOptions = Object.values(KEYMAP_PROFILES);
 let client: EmulatorClient | null = null;
 let disposed = false;
 let presenter: CanvasPresenter | null = null;
+let osRenderer: OsCanvasRenderer | null = null;
 let inputQueue = new InputQueue();
 let keyboardHandle: KeyboardInputHandle | null = null;
 let pointerDetach: (() => void) | null = null;
@@ -348,15 +352,10 @@ const audioStatsText = computed(() => {
 
 const osShellActive = computed(() => osEnabled.value && osView.value !== "app");
 const osApps = computed<OsApp[]>(() => buildOsApps(library.value));
-const osInstalledCount = computed(() => Math.max(0, osApps.value.length - 1));
 const osCurrentApp = computed<OsApp | undefined>(
   () => osApps.value[osSelected.value],
 );
 const osMenuActions = computed(() => osMenuActionsFor(osCurrentApp.value));
-const storeCurrentEntry = computed<StoreAppEntry | undefined>(
-  () => OS_STORE_APPS[storeSelected.value],
-);
-
 function storePhaseOf(entry: StoreAppEntry) {
   return storeInstallPhase(
     entry,
@@ -366,24 +365,79 @@ function storePhaseOf(entry: StoreAppEntry) {
   );
 }
 
-function storeStatusOf(entry: StoreAppEntry): string {
-  return storeStatusText(storePhaseOf(entry), storeErrors.value[entry.id]);
+/** 功能机 OS 只读快照（ADR-0024）：状态收敛于此，渲染器只读绘制。 */
+const osSnapshot = computed<OsShellSnapshot>(() =>
+  buildOsSnapshot({
+    view: osEnabled.value ? osView.value : "app",
+    screenWidth: screenWidth.value,
+    screenHeight: screenHeight.value,
+    clock: osClock.value,
+    date: osDate.value,
+    online: online.value,
+    apps: osApps.value,
+    selectedAppIndex: osSelected.value,
+    menuOpen: osMenuOpen.value,
+    menuIndex: osMenuIndex.value,
+    storeEntries: OS_STORE_APPS,
+    storeSelectedIndex: storeSelected.value,
+    storePhaseOf,
+    storeErrorOf: (entry) => storeErrors.value[entry.id],
+  }),
+);
+const osStateText = computed(() =>
+  osEnabled.value ? osSnapshotStateText(osSnapshot.value) : "view=direct",
+);
+
+function renderOsSnapshot(): void {
+  if (!osEnabled.value || osRenderer === null || canvasRef.value === null) {
+    return;
+  }
+  // 直接模式经 presenter 改过后备尺寸时重建渲染器，避免与 zrender 尺寸打架。
+  if (canvasRef.value.width !== osSnapshot.value.screen.width) {
+    osRenderer.dispose();
+    osRenderer = createOsRenderer(canvasRef.value);
+  }
+  osRenderer.render(osSnapshot.value);
 }
 
-function storeActionOf(entry: StoreAppEntry | undefined): string {
-  return entry === undefined ? "安装" : storeActionText(storePhaseOf(entry));
+function createOsRenderer(canvas: HTMLCanvasElement): OsCanvasRenderer {
+  const renderer = new OsCanvasRenderer(canvas, {
+    onIntent: handleOsIntent,
+    smoothing: smoothing.value,
+  });
+  renderer.setPresentFrame(
+    () => (presenter?.sourceCanvas as HTMLCanvasElement | null) ?? null,
+  );
+  return renderer;
 }
 
-const osSoftbarLeft = computed(() => {
-  if (osView.value === "home") return "菜单";
-  if (osView.value === "store") return storeActionOf(storeCurrentEntry.value);
-  return osMenuOpen.value ? "选择" : "打开";
-});
+/** 渲染器点击意图 → 既有键盘/菜单执行管线（不新增第二条管线）。 */
+function handleOsIntent(intent: OsShellIntent): void {
+  switch (intent.kind) {
+    case "activate-app":
+      onOsAppClick(intent.index);
+      return;
+    case "activate-store":
+      onOsStoreItemClick(intent.index);
+      return;
+    case "activate-menu":
+      void activateOsMenuAction(intent.action);
+      return;
+    case "softkey": {
+      const code =
+        intent.side === "left" ? MRP_KEY.SOFT_LEFT : MRP_KEY.SOFT_RIGHT;
+      interceptOsKey("keydown", code);
+      interceptOsKey("keyup", code);
+      return;
+    }
+    case "home":
+      openOsApps();
+      return;
+  }
+}
 
-const osSoftbarRight = computed(() => {
-  if (osView.value === "home") return "商店";
-  if (osView.value === "store") return "返回";
-  return osMenuOpen.value ? "返回" : "选项";
+watch(osSnapshot, () => {
+  renderOsSnapshot();
 });
 
 watch(osApps, (apps) => {
@@ -519,6 +573,16 @@ function updateLayoutAndRedraw(): void {
   presenter.setSmoothing(smoothing.value);
   const layout = currentLayout();
   const pixels = lastPixels.value;
+  if (osEnabled.value && canvasRef.value !== null) {
+    // 功能机系统模式走同一块 Canvas：CSS 尺寸交宿主，后备尺寸归渲染器（DPR 1）。
+    canvasRef.value.style.width = `${layout.cssWidth}px`;
+    canvasRef.value.style.height = `${layout.cssHeight}px`;
+    if (pixels !== null) {
+      presenter.presentToSource(pixels.rgba, pixels.width, pixels.height);
+    }
+    renderOsSnapshot();
+    return;
+  }
   if (pixels !== null) {
     presenter.presentRgba(pixels.rgba, pixels.width, pixels.height, layout);
   } else {
@@ -537,7 +601,11 @@ function attachPointer(width: number, height: number): void {
   pointerDetach = attachCanvasPointerInput(
     canvasRef.value as unknown as PointerTargetLike,
     inputQueue,
-    { screenWidth: width, screenHeight: height },
+    {
+      screenWidth: width,
+      screenHeight: height,
+      enabled: () => !osShellActive.value,
+    },
   );
 }
 
@@ -1312,6 +1380,7 @@ function loop(timestamp: number): void {
 onMounted(async () => {
   if (canvasRef.value !== null) {
     presenter = new CanvasPresenter(canvasRef.value);
+    osRenderer = createOsRenderer(canvasRef.value);
   }
   inputQueue = new InputQueue();
   bindKeyboardInput();
@@ -1393,6 +1462,8 @@ onBeforeUnmount(() => {
   client = null;
   audioSink?.dispose();
   audioSink = null;
+  osRenderer?.dispose();
+  osRenderer = null;
   presenter = null;
 });
 </script>
@@ -1423,6 +1494,7 @@ onBeforeUnmount(() => {
       <span v-if="loadedName" data-testid="loaded-name">{{ loadedName }}</span>
       <span data-testid="ui-mode">{{ uiModeLabel(osEnabled ? "os" : "direct") }}</span>
       <span data-testid="os-view">{{ osEnabled ? osView : "direct" }}</span>
+      <span data-testid="os-state">{{ osStateText }}</span>
       <span data-testid="audio-status">{{ audioStatsText }}</span>
       <span v-if="!online" data-testid="offline">离线</span>
     </div>
@@ -1601,122 +1673,9 @@ onBeforeUnmount(() => {
                     ref="canvasRef"
                     class="screen"
                     data-testid="screen"
-                    aria-label="MRP 屏幕"
+                    :aria-label="osEnabled ? 'MRP 功能机系统模式' : 'MRP 屏幕'"
                   ></canvas>
                   <div
-                    v-if="osShellActive"
-                    class="os-shell"
-                    data-testid="os-shell"
-                    aria-label="MRP OS 桌面"
-                  >
-                    <header class="os-shell__status">
-                      <span
-                        class="os-shell__signal"
-                        :class="{ 'is-offline': !online }"
-                        aria-hidden="true"
-                      >
-                        <i></i><i></i><i></i><i></i>
-                      </span>
-                      <span class="os-shell__clock">{{ osClock }}</span>
-                      <span class="os-shell__battery" aria-hidden="true"><i></i></span>
-                    </header>
-                    <template v-if="osView === 'home'">
-                      <div class="os-home" data-testid="os-home-screen">
-                        <div class="os-home__time">{{ osClock }}</div>
-                        <div class="os-home__date">{{ osDate }}</div>
-                        <p class="os-home__hint">按左软键 / OK 进入应用列表</p>
-                      </div>
-                    </template>
-                    <template v-else-if="osView === 'apps'">
-                      <div class="os-shell__heading">
-                        <strong>应用</strong>
-                        <span>{{ osInstalledCount }} 个 · 已安装</span>
-                      </div>
-                      <div class="os-shell__grid" role="listbox" aria-label="已安装应用">
-                        <button
-                          v-for="(app, index) in osApps"
-                          :key="app.key"
-                          type="button"
-                          class="os-app"
-                          :class="{ 'os-app--selected': index === osSelected }"
-                          role="option"
-                          :aria-selected="index === osSelected"
-                          :aria-label="app.name"
-                          :data-testid="`os-app-${index}`"
-                          @click="onOsAppClick(index)"
-                        >
-                          <span
-                            class="os-app__icon"
-                            :style="{ '--app-hue': appHue(app.key) }"
-                            aria-hidden="true"
-                          >{{ appGlyph(app.name) }}</span>
-                          <span class="os-app__name">{{ app.name }}</span>
-                        </button>
-                      </div>
-                      <p v-if="library.length === 0" class="os-shell__hint">
-                        导入 .mrp 文件或从应用商店安装应用到桌面
-                      </p>
-                    </template>
-                    <template v-else>
-                      <div class="os-shell__heading">
-                        <strong>应用商店</strong>
-                        <span>{{ OS_STORE_APPS.length }} 个 · 在线安装</span>
-                      </div>
-                      <div class="os-store" role="listbox" aria-label="应用商店">
-                        <button
-                          v-for="(entry, index) in OS_STORE_APPS"
-                          :key="entry.id"
-                          type="button"
-                          class="os-store-item"
-                          :class="{ 'os-store-item--selected': index === storeSelected }"
-                          role="option"
-                          :aria-selected="index === storeSelected"
-                          :aria-label="`${entry.name}：${storeStatusOf(entry)}`"
-                          :data-testid="`os-store-item-${index}`"
-                          @click="onOsStoreItemClick(index)"
-                        >
-                          <span
-                            class="os-store-item__icon"
-                            :style="{ '--app-hue': appHue(entry.id) }"
-                            aria-hidden="true"
-                          >{{ appGlyph(entry.name) }}</span>
-                          <span class="os-store-item__body">
-                            <span class="os-store-item__name">{{ entry.name }}</span>
-                            <span class="os-store-item__status">{{ storeStatusOf(entry) }}</span>
-                          </span>
-                          <span class="os-store-item__action">{{ storeActionOf(entry) }}</span>
-                        </button>
-                      </div>
-                      <p class="os-shell__hint">从在线地址下载 .mrp 并安装到样本库</p>
-                    </template>
-                    <footer class="os-shell__softbar">
-                      <span>{{ osSoftbarLeft }}</span>
-                      <span>{{ osSoftbarRight }}</span>
-                    </footer>
-                    <div
-                      v-if="osView === 'apps' && osMenuOpen"
-                      class="os-menu"
-                      data-testid="os-menu"
-                      role="menu"
-                    >
-                      <div class="os-menu__title">{{ osCurrentApp?.name ?? "应用" }}</div>
-                      <button
-                        v-for="(action, index) in osMenuActions"
-                        :key="action.id"
-                        type="button"
-                        class="os-menu__item"
-                        :class="{
-                          'os-menu__item--selected': index === osMenuIndex,
-                          'os-menu__item--danger': action.danger === true,
-                        }"
-                        role="menuitem"
-                        :data-testid="`os-menu-${action.id}`"
-                        @click.stop="activateOsMenuAction(action.id)"
-                      >
-                        {{ action.label }}
-                      </button>
-                    </div>
-                  </div>
                   <div v-if="busy" class="stage-overlay">正在加载…</div>
                   <div v-else-if="!hasLoaded && !osShellActive" class="stage-hint">
                     <strong>拖入 .mrp 开始运行</strong>

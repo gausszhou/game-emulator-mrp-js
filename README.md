@@ -87,8 +87,9 @@
   显示居中的仿功能机手机外壳（软键、方向键、数字键盘、侧边电源 / 音量键与长按连发）
   和顶部图标工具栏，默认进入功能机手机主页（左软键 / OK 进入应用列表、右软键进入应用
   商店，见 [ADR-0017](./docs/adr/0017-feature-phone-os-mode.md)、
-  [ADR-0018](./docs/adr/0018-feature-phone-mode-default.md) 与
-  [ADR-0021](./docs/adr/0021-feature-phone-home-toolbar-settings.md)），可切换为直接
+  [ADR-0018](./docs/adr/0018-feature-phone-mode-default.md)、
+  [ADR-0021](./docs/adr/0021-feature-phone-home-toolbar-settings.md) 与
+  [ADR-0024](./docs/adr/0024-os-canvas-renderer.md)），可切换为直接
   模式；应用商店预置五个在线 `.mrp`（[ADR-0019](./docs/adr/0019-online-app-store.md)），
   不提供侧边栏 / 抽屉，设置面板参考 J2ME 宿主补齐运行、画面、按键与调试选项；Canvas
   负责 RGB565→RGBA 上屏、缩放 / 截图，样本库按 OPFS → IndexedDB → 内存降级并可在

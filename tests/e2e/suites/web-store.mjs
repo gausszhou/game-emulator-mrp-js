@@ -101,25 +101,28 @@ export default {
     });
     await client.navigate(web.url);
     await client.waitFor(
-      `document.readyState === "complete" && !!document.querySelector('[data-testid="os-home-screen"]')`,
+      `document.readyState === "complete" && document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "home"`,
       "默认进入功能机主页",
     );
 
     await pressKey(client, "F1");
-    await client.waitFor(`!!document.querySelector('.os-shell__grid')`, "进入应用列表");
-    await click(client, '[data-testid="os-app-0"]');
-    await client.waitFor(`!!document.querySelector('.os-store')`, "进入应用商店");
+    await client.waitFor(`document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "apps"`, "进入应用列表");
+    // 默认选中首项（应用商店），Enter 确认进入商店
+    await pressKey(client, "Enter");
+    await client.waitFor(`document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "store"`, "进入应用商店");
     ctx.check(
       "商店初始目录包含 5 个待安装应用",
-      (await client.evaluate(
-        `document.querySelectorAll('.os-store-item').length`,
-      )) === 5,
+      (await client.evaluate(`(() => {
+        const text = document.querySelector('[data-testid="os-state"]')?.textContent ?? "";
+        const match = text.match(/store=([^ ]*)/);
+        return match === null || match[1] === "" ? 0 : match[1].split(",").length;
+      })()`)) === 5,
     );
 
-    // 第一项“反恐特警2”触发在线下载
-    await click(client, '[data-testid="os-store-item-0"]');
+    // 第一项“反恐特警2”触发在线下载：默认停在首项，Enter 确认安装
+    await pressKey(client, "Enter");
     await client.waitFor(
-      `document.querySelector('[data-testid="os-store-item-0"] .os-store-item__status')?.textContent?.trim() === "已安装"`,
+      `document.querySelector('[data-testid="os-state"]')?.textContent?.includes("反恐特警2:已安装:打开") === true`,
       "商店条目安装完成",
       30000,
     );
@@ -129,17 +132,13 @@ export default {
       "已安装条目显示“已安装 / 打开”",
       (await textOf(
         client,
-        '[data-testid="os-store-item-0"] .os-store-item__status',
-      )) === "已安装" &&
-        (await textOf(
-          client,
-          '[data-testid="os-store-item-0"] .os-store-item__action',
-        )) === "打开",
+        '[data-testid="os-state"]',
+      )).includes("反恐特警2:已安装:打开"),
     );
     await client.captureScreenshot(join(ctx.outDir, "01-installed.png"));
 
-    // 再点一次“打开”启动刚安装的样本
-    await click(client, '[data-testid="os-store-item-0"]');
+    // 再确认一次“打开”启动刚安装的样本
+    await pressKey(client, "Enter");
     await client.waitFor(
       `document.querySelector('[data-testid="state"]')?.textContent?.trim() === "运行中"`,
       "商店应用进入运行态",
@@ -174,14 +173,16 @@ export default {
     // 返回主页后，样本库中保留该应用
     await click(client, '[data-testid="os-home"]');
     await client.waitFor(
-      `!!document.querySelector('[data-testid="os-home-screen"]')`,
+      `document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "home"`,
       "返回功能机主页",
     );
     await pressKey(client, "F1");
-    await client.waitFor(`!!document.querySelector('.os-shell__grid')`, "再次进入应用列表");
-    const apps = await client.evaluate(
-      `[...document.querySelectorAll('.os-app__name')].map((el) => el.textContent?.trim())`,
-    );
+    await client.waitFor(`document.querySelector('[data-testid="os-view"]')?.textContent?.trim() === "apps"`, "再次进入应用列表");
+    const apps = await client.evaluate(`(() => {
+      const text = document.querySelector('[data-testid="os-state"]')?.textContent ?? "";
+      const match = text.match(/apps=([^ ]*)/);
+      return match === null || match[1] === "" ? [] : match[1].split(",");
+    })()`);
     ctx.check("安装的应用保留在桌面列表", apps.includes("反恐特警2"), apps);
 
     ctx.check(

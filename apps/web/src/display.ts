@@ -262,13 +262,7 @@ export class CanvasPresenter {
     layout?: CanvasLayout,
   ): void {
     if (layout !== undefined) this.applyLayout(layout);
-    const source = this.#ensureSource(width, height);
-    const sourceContext = this.#sourceContext!;
-    sourceContext.putImageData(
-      this.#createImageData(rgba, width, height),
-      0,
-      0,
-    );
+    const source = this.presentToSource(rgba, width, height);
     const context = this.#ensureVisibleContext();
     context.imageSmoothingEnabled = this.#smoothing;
     context.drawImage(
@@ -278,7 +272,34 @@ export class CanvasPresenter {
       this.canvas.width,
       this.canvas.height,
     );
+  }
+
+  /**
+   * 只把 RGBA 写入源尺寸离屏画布并返回它（ADR-0024 单 Canvas 呈现）。
+   *
+   * zrender 应用场景以本画布为 `Image` 源，逻辑尺寸与源尺寸恒等，故浏览器
+   * 默认平滑不会在同尺寸贴图时产生可见差异；平滑开关联动由宿主 UI 保留，
+   * 同尺寸贴图下不改变像素值。截图仍走宿主可见 Canvas。
+   */
+  presentToSource(
+    rgba: Uint8ClampedArray,
+    width: number,
+    height: number,
+  ): SourceCanvasLike {
+    const source = this.#ensureSource(width, height);
+    const sourceContext = this.#sourceContext!;
+    sourceContext.putImageData(
+      this.#createImageData(rgba, width, height),
+      0,
+      0,
+    );
     this.#presented += 1;
+    return source;
+  }
+
+  /** 当前源离屏画布（尚未呈现像素时为 `null`）。 */
+  get sourceCanvas(): SourceCanvasLike | null {
+    return this.#sourceCanvas ?? null;
   }
 
   /** 导出当前 Canvas 为 data URL（截图，默认 PNG）。 */

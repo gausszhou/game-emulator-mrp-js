@@ -419,6 +419,8 @@ export interface PointerInputOptions {
   readonly screenHeight: number;
   /** 指针移动也产生 `pointermove`（默认仅在按下拖动期间产生）。 */
   readonly alwaysMove?: boolean;
+  /** 返回 false 时忽略指针事件（功能机 OS 视图下抑制 Guest 指针，ADR-0024）。 */
+  readonly enabled?: () => boolean;
 }
 
 /**
@@ -443,6 +445,7 @@ export function attachCanvasPointerInput(
     );
   };
   const onDown = (event: PointerEventLike): void => {
+    if (options.enabled !== undefined && !options.enabled()) return;
     const pointerId = event.pointerId ?? 0;
     active.add(pointerId);
     target.setPointerCapture?.(pointerId);
@@ -451,11 +454,13 @@ export function attachCanvasPointerInput(
     event.preventDefault?.();
   };
   const onMove = (event: PointerEventLike): void => {
+    if (options.enabled !== undefined && !options.enabled()) return;
     if (!options.alwaysMove && !active.has(event.pointerId ?? 0)) return;
     const { x, y } = toScreen(event);
     queue.pushPointer("pointermove", x, y, 0);
   };
   const onUp = (event: PointerEventLike): void => {
+    if (options.enabled !== undefined && !options.enabled()) return;
     const pointerId = event.pointerId ?? 0;
     active.delete(pointerId);
     const { x, y } = toScreen(event);

@@ -3,7 +3,8 @@
 ## Status
 
 accepted（扩展 [ADR-0007](./0007-web-host-canvas-worker.md)；宿主侧增加仿功能机桌面；
-默认模式与持久化键由 [ADR-0018](./0018-feature-phone-mode-default.md) 修订）
+默认模式与持久化键由 [ADR-0018](./0018-feature-phone-mode-default.md) 修订，
+HTML/CSS 叠层渲染边界由 [ADR-0024](./0024-os-canvas-renderer.md) 修订）
 
 ## 背景
 
