@@ -20,6 +20,11 @@ import {
   type RealExtGlyphProvider,
 } from "@gausszhou/mrp";
 import { BrowserNetworkDriver } from "./networkDriver.ts";
+import {
+  createPersistentSessionVfs,
+  type OpenSandboxStorageOptions,
+  type SessionVfsHandle,
+} from "../sandboxStorage.ts";
 import type {
   EmulatorCommand,
   EmulatorResponse,
@@ -45,6 +50,12 @@ export interface SessionWorkerHostOptions {
   readonly createNetworkDriver?: () => NetworkDriver;
   /** 真实 ABI 的可选字形提供者；Worker 中由 OffscreenCanvas 生成。 */
   readonly glyphProvider?: RealExtGlyphProvider;
+  /** 按包字节预加载存档并注入会话 VFS（默认打开浏览器持久化沙盒存储）。 */
+  readonly createSessionVfs?: (
+    packageBytes: Uint8Array,
+  ) => Promise<SessionVfsHandle>;
+  /** 沙盒存储后端偏好与错误回调（未注入工厂时透传适配器）。 */
+  readonly sandboxStorage?: OpenSandboxStorageOptions;
 }
 
 function pixelsOf(session: MrpSession): PixelsPayload {
@@ -94,7 +105,11 @@ export class SessionWorkerHost {
   ) => Promise<MrpSession>;
   readonly #createNetworkDriver: () => NetworkDriver;
   readonly #glyphProvider: RealExtGlyphProvider | undefined;
+  readonly #createSessionVfs: (
+    packageBytes: Uint8Array,
+  ) => Promise<SessionVfsHandle>;
   #session: MrpSession | undefined;
+  #sessionVfs: SessionVfsHandle | undefined;
   #disposed = false;
   #audioEnabled = true;
   readonly #audioSink: AudioSink;
@@ -105,6 +120,13 @@ export class SessionWorkerHost {
     this.#createNetworkDriver =
       options.createNetworkDriver ?? (() => new BrowserNetworkDriver());
     this.#glyphProvider = options.glyphProvider;
+    this.#createSessionVfs =
+      options.createSessionVfs ??
+      ((packageBytes) =>
+        createPersistentSessionVfs(
+          packageBytes,
+          options.sandboxStorage ?? {},
+        ));
     this.#audioSink = {
       play: (samples, format: AudioFormat) => {
         if (!this.#audioEnabled) return;
@@ -189,8 +211,7 @@ export class SessionWorkerHost {
           return;
         }
         case "dispose": {
-          this.#session?.dispose();
-          this.#session = undefined;
+          await this.#disposeCurrentSession();
           this.#post({ type: "state", state: "stopped" });
           return;
         }
@@ -205,12 +226,26 @@ export class SessionWorkerHost {
     }
   }
 
-  /** 立即释放当前会话（Worker 卸载 / 终止前调用）。 */
+  /** 立即释放当前会话（Worker 卸载 / 终止前调用）；落盘异步继续。 */
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    void this.#disposeCurrentSession();
+  }
+
+  async #disposeCurrentSession(): Promise<void> {
+    const sessionVfs = this.#sessionVfs;
     this.#session?.dispose();
     this.#session = undefined;
+    this.#sessionVfs = undefined;
+    if (sessionVfs !== undefined) {
+      await sessionVfs.flush().catch((error: unknown) => {
+        this.#postError(
+          `存档落盘失败：${error instanceof Error ? error.message : String(error)}`,
+          undefined,
+        );
+      });
+    }
   }
 
   async #load(
@@ -222,10 +257,13 @@ export class SessionWorkerHost {
       this.#postError("MRP 样本为空", requestId);
       return;
     }
-    this.#session?.dispose();
-    this.#session = undefined;
-    const session = await this.#createSession({
-      packageBytes: new Uint8Array(bytes),
+    await this.#disposeCurrentSession();
+    const packageBytes = new Uint8Array(bytes);
+    const sessionVfs = await this.#createSessionVfs(packageBytes);
+    let session: MrpSession;
+    try {
+      session = await this.#createSession({
+      packageBytes,
       ...(options?.frameInstructionBudget !== undefined
         ? { frameInstructionBudget: options.frameInstructionBudget }
         : {}),
@@ -239,8 +277,14 @@ export class SessionWorkerHost {
       ...(this.#glyphProvider !== undefined
         ? { extGlyphProvider: this.#glyphProvider }
         : {}),
-    });
+      vfs: sessionVfs.vfs,
+      });
+    } catch (error) {
+      await sessionVfs.flush().catch(() => undefined);
+      throw error;
+    }
     this.#session = session;
+    this.#sessionVfs = sessionVfs;
     const info: LoadedInfo = {
       width: session.framebuffer.width,
       height: session.framebuffer.height,

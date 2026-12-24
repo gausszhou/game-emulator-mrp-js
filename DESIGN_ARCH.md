@@ -351,7 +351,8 @@ Mythroad 运行时初始化时，会向 MRP 传入一个包含上百个系统函
   `MrpSession` 把会话共享的 `session.vfs` 传入 `LuaSessionBackend`，真实文件槽与 Lua 文件库共用
   同一个文件系统适配器：读优先 VFS、回退包内只读条目，写 / 删除走 VFS 并可经
   `SandboxStorage` 写穿持久化。PvZ 的 300 字节存档可写入 VFS，新会话可看到并读取
-  存档槽位元数据；`apps/web` 尚未注入持久化 `SandboxStorage`，刷新页面仍会丢档；
+  存档槽位元数据；`apps/web` 已通过宿主适配器注入持久化 `SandboxStorage`
+  （[ADR-0025](./adr/0025-web-host-sandbox-storage-persistence.md)），Web 端刷新页面后存档可保留；
 - **启动预算与真实槽表补齐**（[ADR-0016](./adr/0016-startup-budget-and-real-ext-slot-table.md)）：
   `MrpSession` 拆分启动预算与帧预算，`LuaSessionBackend.start()` 在启动阶段使用
   `startupInstructionBudget`（默认 64,000,000）并在帧循环恢复 `frameInstructionBudget`

@@ -31,6 +31,11 @@ import type {
   StateInfo,
 } from "./protocol.ts";
 import { createCanvasGlyphProvider } from "./glyphProvider.ts";
+import {
+  createPersistentSessionVfs,
+  type OpenSandboxStorageOptions,
+  type SessionVfsHandle,
+} from "../sandboxStorage.ts";
 
 function pixelsOf(session: MrpSession): PixelsPayload {
   const framebuffer = session.framebuffer;
@@ -77,27 +82,54 @@ function frameInfoOf(
   };
 }
 
+export interface LocalEmulatorClientOptions {
+  /** 按包字节预加载存档并注入会话 VFS（默认打开浏览器持久化沙盒存储）。 */
+  readonly createSessionVfs?: (
+    packageBytes: Uint8Array,
+  ) => Promise<SessionVfsHandle>;
+  /** 沙盒存储后端偏好与错误回调（未注入工厂时透传适配器）。 */
+  readonly sandboxStorage?: OpenSandboxStorageOptions;
+}
+
 /** 本地直连客户端（无 Worker 时使用，也用于 Node 端测试）。 */
 export class LocalEmulatorClient implements EmulatorClient {
   readonly kind = "local" as const;
   readonly #callbacks: ClientCallbacks;
+  readonly #createSessionVfs: (
+    packageBytes: Uint8Array,
+  ) => Promise<SessionVfsHandle>;
   #session: MrpSession | undefined;
+  #sessionVfs: SessionVfsHandle | undefined;
   #loadCounter = 0;
   #audioEnabled = true;
   #audioSink: AudioSink | undefined;
   readonly #glyphProvider = createCanvasGlyphProvider();
 
-  constructor(callbacks: ClientCallbacks = {}) {
+  constructor(
+    callbacks: ClientCallbacks = {},
+    options: LocalEmulatorClientOptions = {},
+  ) {
     this.#callbacks = callbacks;
+    this.#createSessionVfs =
+      options.createSessionVfs ??
+      ((packageBytes) =>
+        createPersistentSessionVfs(
+          packageBytes,
+          options.sandboxStorage ?? {},
+        ));
   }
 
   get session(): MrpSession | undefined {
     return this.#session;
   }
 
+  get sessionVfs(): SessionVfsHandle | undefined {
+    return this.#sessionVfs;
+  }
+
   async load(bytes: Uint8Array, options: LoadOptions = {}): Promise<LoadResult> {
-    this.#session?.dispose();
-    this.#session = undefined;
+    await this.#disposeCurrentSession();
+    const sessionVfs = await this.#createSessionVfs(new Uint8Array(bytes));
     const audioSink: AudioSink = {
       play: (samples, format) => {
         if (!this.#audioEnabled) return;
@@ -113,6 +145,7 @@ export class LocalEmulatorClient implements EmulatorClient {
     this.#audioSink = audioSink;
     const createOptions: MrpSessionOptions = {
       packageBytes: new Uint8Array(bytes),
+      vfs: sessionVfs.vfs,
       audio: audioSink,
       ...(options.frameInstructionBudget !== undefined
         ? { frameInstructionBudget: options.frameInstructionBudget }
@@ -126,8 +159,15 @@ export class LocalEmulatorClient implements EmulatorClient {
         ? { extGlyphProvider: this.#glyphProvider }
         : {}),
     };
-    const session = await MrpSession.create(createOptions);
+    let session: MrpSession;
+    try {
+      session = await MrpSession.create(createOptions);
+    } catch (error) {
+      await sessionVfs.flush().catch(() => undefined);
+      throw error;
+    }
     this.#session = session;
+    this.#sessionVfs = sessionVfs;
     this.#loadCounter += 1;
     const state = stateInfoOf(session);
     this.#callbacks.onState?.(state);
@@ -209,8 +249,22 @@ export class LocalEmulatorClient implements EmulatorClient {
   }
 
   dispose(): void {
+    void this.#disposeCurrentSession();
+  }
+
+  async #disposeCurrentSession(): Promise<void> {
+    const sessionVfs = this.#sessionVfs;
     this.#session?.dispose();
     this.#session = undefined;
+    this.#sessionVfs = undefined;
+    if (sessionVfs !== undefined) {
+      await sessionVfs.flush().catch((error: unknown) => {
+        this.#callbacks.onError?.(
+          `存档落盘失败：${error instanceof Error ? error.message : String(error)}`,
+          error,
+        );
+      });
+    }
   }
 
   #command(action: (session: MrpSession) => void): void {

@@ -11,10 +11,10 @@
 | 合成 `.mrp`（`main.bin` ARM 主程序） | ✅ 可运行 | `tests/fixtures/synthetic.mrp`、`apps/web/public/samples/hello.mrp`、`tests/fixtures/bench.mrp` |
 | Web 宿主 / Worker / Canvas / 输入 / 样本库 / 音频 / 网络 | ✅ 可用 | 阶段 6–7 实现；浏览器无头实测通过 |
 | `.mrp` 包结构解析（MRPG 头、CRC、条目表、gzip） | ✅ 可用 | 真实样本 `helloworld.mrp` / `asm.mrp` / `gamedemo_sdk_240.mrp` 均可解析并列出条目 |
-| 真实商业 MRP 应用启动（`start.mr`） | ⚠️ 部分 | 已实现 Lua 5.0 VM / 固件 API、真实 `.ext` 150 槽 ABI、真实图形 / 输入槽与 Web 显存 / 输入桥接（ADR-0012 / ADR-0013 / ADR-0014）；PvZ、反恐特警2、超级魂斗罗、幻想三国四个本地样本均可加载并进入 `running`（ADR-0016）；追加的本地样本 `490111_240x320_sanguo.mrp` 在补齐 `mr_platEx(1305)`、平台内存与私有加载器 cacheSync 装载后也可启动并运行（ADR-0022）；PvZ 可显示启动图 / `OURPALM` / 植物大战僵尸主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 输出真实脏帧；文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档可写入并在新会话中读到（ADR-0015）；真实音频 / 网络、宿主 UI 与完整玩法仍未验证，Web 宿主尚未注入持久化 `SandboxStorage` |
+| 真实商业 MRP 应用启动（`start.mr`） | ⚠️ 部分 | 已实现 Lua 5.0 VM / 固件 API、真实 `.ext` 150 槽 ABI、真实图形 / 输入槽与 Web 显存 / 输入桥接（ADR-0012 / ADR-0013 / ADR-0014）；PvZ、反恐特警2、超级魂斗罗、幻想三国四个本地样本均可加载并进入 `running`（ADR-0016）；追加的本地样本 `490111_240x320_sanguo.mrp` 在补齐 `mr_platEx(1305)`、平台内存与私有加载器 cacheSync 装载后也可启动并运行（ADR-0022）；PvZ 可显示启动图 / `OURPALM` / 植物大战僵尸主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 输出真实脏帧；文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档可写入并在新会话中读到（ADR-0015）；Web 宿主已注入持久化 `SandboxStorage` 适配器（OPFS → IndexedDB → 内存，ADR-0025），刷新页面后存档可保留；真实音频 / 网络、宿主 UI 与完整玩法仍未验证 |
 | 真实 `.ext` 原生模块（`MRPGCMAP` + ARM） | ⚠️ 部分 | 真实 150 槽 ABI 已可加载 / 执行 `mrc_loader.ext` 与 `cfunction.ext`，并由 cfunction 内部加载 `game.ext`；基础内存 / 字符串 / 文件 / 定时器 / MD5、`$` ram 文件同步 gzip、图形 / 输入槽 29 / 30 / 118–124 / 128 / 129 可用；文件槽按工作目录解析并共享会话 VFS（ADR-0015）；51–90 槽名已按参考固件更正，网络槽 81–90 在离线环境中假装成功、不再返回 `MR_FAILED`（ADR-0016 / ADR-0020）；真实扩展平台内存 `0x4000_0000`（2 MiB）、私有加载器在 cacheSync 阶段的镜像装载与 host / 扩展双堆 arena 已补齐（ADR-0022）；音频 / 宿主对话框与菜单 UI、槽 147 / 148、Lua C API 内部表项与证书校验未补齐 |
 | 真实 HLE API 覆盖 | ⚠️ 部分 | 合成路径 33 个 HLE API；真实路径按 150 槽 ABI 实现基础槽、图形 / 输入槽、网络 / 菜单等占位槽（ADR-0016）；`mr_platEx(1204)` 已实现路径切换 / 查询、`mr_platEx(1305)` 已实现盘符容量查询，文件槽接入会话 VFS；音频 / 网络真实能力与部分图形扩展槽仍为占位；追踪器可记录真实槽号并映射已登记名称 |
-| 真实输入键码 / 存档路径 / 资源格式（BMP/MID 等） | ⚠️ 部分 | 真实输入已按 Mythroad `mr_c_event_st` 映射（软键 / 方向 / OK / 指针，PvZ 主菜单已响应）；BMP 等资源仍以原始字节读取，由游戏自行解码；PvZ 存档文件名 / 槽位元数据读写已小范围验证，完整读档进入关卡与跨 Web 刷新持久化未验证；真实字体可由 Web `OffscreenCanvas` 提供者或包内 `system/gb16.uc2` 提供，Node 无提供者且无字库时文字为空 |
+| 真实输入键码 / 存档路径 / 资源格式（BMP/MID 等） | ⚠️ 部分 | 真实输入已按 Mythroad `mr_c_event_st` 映射（软键 / 方向 / OK / 指针，PvZ 主菜单已响应）；BMP 等资源仍以原始字节读取，由游戏自行解码；PvZ 存档文件名 / 槽位元数据读写已小范围验证，Web 刷新持久化已由宿主适配器与回归测试覆盖（ADR-0025），完整读档进入关卡未验证；真实字体可由 Web `OffscreenCanvas` 提供者或包内 `system/gb16.uc2` 提供，Node 无提供者且无字库时文字为空 |
 
 ## 2. 真实样本追踪记录（本地 `.tmp/`，不提交）
 
@@ -164,8 +164,9 @@
 - 真实文件槽已按 `mr_platEx(1204)` 的工作目录解析，并通过 `LuaSessionBackend` 的
   共享适配器接入会话 VFS：读优先 VFS、回退包内只读条目，写 / 删除走 VFS 并可经
   `SandboxStorage` 写穿；PvZ 的 300 字节存档可写入并在重建的 VFS 中被读到
-  （[ADR-0015](./docs/adr/0015-real-ext-paths-and-vfs-saves.md)）。Web 宿主尚未注入
-  持久化 `SandboxStorage`，刷新页面后仍会丢档；
+  （[ADR-0015](./docs/adr/0015-real-ext-paths-and-vfs-saves.md)）。Web 宿主已注入持久化
+  `SandboxStorage` 适配器（内存缓存 + 异步落盘，按包内容哈希隔离命名空间，OPFS → IndexedDB → 内存），
+  刷新页面后存档可保留（[ADR-0025](./docs/adr/0025-web-host-sandbox-storage-persistence.md)）；
 - 仍缺：真实音频 / 网络能力（81–90 目前为离线假成功占位，见 ADR-0020）、宿主菜单 / 对话框 /
   编辑框 UI（69–77 为占位）、槽 147 / 148（`mr_transbitmapDraw` / `mr_drawRegion`）、
   内部表 Lua C API 函数项、真实证书校验与 `mr_plat(1106)` 语义；`_strCom(500–502)`
