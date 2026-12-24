@@ -43,6 +43,7 @@ import {
   RealExtError,
   RealExtRuntime,
   realExtensionSlotName,
+  type RealExtAudioPort,
   type RealExtGlyphProvider,
   type RealExtRuntimeOptions,
   type RealSlotCallInfo,
@@ -77,6 +78,8 @@ export interface LuaSessionBackendOptions {
   readonly onPrint?: (text: string) => void;
   /** 真实扩展的可选字形提供者。 */
   readonly glyphProvider?: RealExtGlyphProvider;
+  /** 真实扩展音频 / 震动端口。 */
+  readonly audio?: RealExtAudioPort;
   /**
    * 会话 VFS。真实槽 / Lua 固件的文件读写共用它，写入也会写穿到它的
    * `SandboxStorage`（如果配置了），从而把存档保留到下次会话。
@@ -333,6 +336,7 @@ export class LuaSessionBackend implements SessionBackend {
       ...(options.glyphProvider !== undefined
         ? { glyphProvider: options.glyphProvider }
         : {}),
+      ...(options.audio !== undefined ? { audio: options.audio } : {}),
     };
     const realExt = await RealExtRuntime.create(realExtOptions);
     try {

@@ -376,6 +376,18 @@ export type RealExtGlyphProvider = (
   character: number,
 ) => RealExtGlyph | undefined;
 
+/** 真实扩展音频 / 震动端口；未提供时音频槽保持“假装成功”的兼容行为。 */
+export interface RealExtAudioPort {
+  /** 播放声音缓冲（type 见 MR_SOUND_TYPE：0=MIDI,1=WAV,2=MP3,3=AMR,4=PCM）。返回 MR_SUCCESS(0)/MR_FAILED(-1)。 */
+  readonly playSound?: (type: number, data: Uint8Array, loop: boolean) => number;
+  /** 停止指定类型声音。返回 MR_SUCCESS(0)/MR_FAILED(-1)。 */
+  readonly stopSound?: (type: number) => number;
+  /** 启动震动（毫秒）。返回 MR_SUCCESS(0)/MR_FAILED(-1)。 */
+  readonly startShake?: (ms: number) => number;
+  /** 停止震动。返回 MR_SUCCESS(0)/MR_FAILED(-1)。 */
+  readonly stopShake?: () => number;
+}
+
 export interface RealSlotCallInfo {
   readonly slot: number;
   /** 调用时的 R0–R3（栈参数不包含在内）。 */
@@ -413,6 +425,8 @@ export interface RealExtRuntimeOptions {
    * `mr_getCharBitmap` / `DrawText` 在包内没有 `system/gb16.uc2` 时仍可显示文字。
    */
   readonly glyphProvider?: RealExtGlyphProvider;
+  /** 可选音频 / 震动端口；接入后 55–58 槽会把参数转发给宿主。 */
+  readonly audio?: RealExtAudioPort;
 }
 
 /** 一帧内更新过的真实显存区域（像素为 RGB565，按行排列）。 */
@@ -524,6 +538,7 @@ export class RealExtRuntime
   readonly #onPrint: ((text: string) => void) | undefined;
   readonly #onSlotCall: ((info: RealSlotCallInfo) => void) | undefined;
   readonly #glyphProvider: RealExtGlyphProvider | undefined;
+  readonly #audio: RealExtAudioPort | undefined;
   readonly #device: RealExtDeviceInfo;
   readonly #width: number;
   readonly #height: number;
@@ -597,6 +612,7 @@ export class RealExtRuntime
     this.#onPrint = options.onPrint;
     this.#onSlotCall = options.onSlotCall;
     this.#glyphProvider = options.glyphProvider;
+    this.#audio = options.audio;
     this.#width = positiveInteger(options.screenWidth, 240);
     this.#height = positiveInteger(options.screenHeight, 320);
     this.#packFilename = options.packFilename ?? "app.mrp";
@@ -1512,10 +1528,18 @@ export class RealExtRuntime
       this.cpu.emuStop();
       return 0;
     });
-    this.#registerSlot(55, () => 0);
-    this.#registerSlot(56, () => 0);
-    this.#registerSlot(57, () => 0);
-    this.#registerSlot(58, () => 0);
+    this.#registerSlot(55, (call) =>
+      this.#callAudioPort(() => this.#audio?.startShake?.(call.context.arg(0) | 0)),
+    );
+    this.#registerSlot(56, () =>
+      this.#callAudioPort(() => this.#audio?.stopShake?.()),
+    );
+    this.#registerSlot(57, (call) => this.#playSoundSlot(call.context));
+    this.#registerSlot(58, (call) =>
+      this.#callAudioPort(() =>
+        this.#audio?.stopSound?.(call.context.arg(0) | 0),
+      ),
+    );
     this.#registerSlot(59, () => 0);
     this.#registerSlot(60, () => 0);
     this.#registerSlot(61, () => 0);
@@ -2680,6 +2704,39 @@ export class RealExtRuntime
     view.setUint32(48, this.#device.hsver >>> 0, true);
     context.writeBytes(destination, bytes);
     return 0;
+  }
+
+  /**
+   * 调用音频 / 震动端口并容错：端口缺失时保持旧「假装成功」语义（返回 0），
+   * 端口抛错时返回 `MR_FAILED(-1)`，不让宿主异常中断 Guest。
+   */
+  #callAudioPort(call: () => number | undefined): number {
+    try {
+      return call() ?? 0;
+    } catch {
+      return -1;
+    }
+  }
+
+  #playSoundSlot(context: RealSlotContext): number {
+    const type = context.arg(0) | 0;
+    const dataPtr = context.arg(1) >>> 0;
+    const dataLen = context.arg(2) >>> 0;
+    const loop = (context.arg(3) | 0) !== 0;
+    const audio = this.#audio;
+    if (audio?.playSound === undefined) return 0;
+    let data: Uint8Array;
+    if (dataPtr === 0 || dataLen === 0) {
+      data = new Uint8Array(0);
+    } else {
+      const capped = Math.min(dataLen, this.#maxInputBytes);
+      try {
+        data = context.readBytes(dataPtr, capped);
+      } catch {
+        return -1;
+      }
+    }
+    return this.#callAudioPort(() => audio.playSound?.(type, data, loop));
   }
 
   #getScreenInfo(context: RealSlotContext): number {

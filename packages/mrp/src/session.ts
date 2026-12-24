@@ -57,7 +57,7 @@ import {
   type SessionFault,
 } from "./backend.ts";
 import { LuaSessionBackend } from "./lua/sessionBackend.ts";
-import type { RealExtGlyphProvider } from "./realExt.ts";
+import type { RealExtAudioPort, RealExtGlyphProvider } from "./realExt.ts";
 
 export * from "./backend.ts";
 export * from "./armProtocol.ts";
@@ -122,6 +122,8 @@ export interface MrpSessionOptions {
   readonly font?: BitmapFont | GlyphResolver;
   /** 真实 ABI 的可选字形提供者（Web 宿主可用浏览器字体生成点阵字）。 */
   readonly extGlyphProvider?: RealExtGlyphProvider;
+  /** 真实扩展音频 / 震动端口（Lua/真实 .ext 路径）。 */
+  readonly extAudio?: RealExtAudioPort;
   readonly width?: number;
   readonly height?: number;
   readonly vfs?: VirtualFileSystem;
@@ -372,6 +374,9 @@ export class MrpSession {
           vfs,
           ...(options.extGlyphProvider !== undefined
             ? { glyphProvider: options.extGlyphProvider }
+            : {}),
+          ...(options.extAudio !== undefined
+            ? { audio: options.extAudio }
             : {}),
         });
       } else {

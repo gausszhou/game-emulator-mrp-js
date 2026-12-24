@@ -8,7 +8,8 @@
  * 用自造的极小 ARM `.ext`（不依赖商业样本）验证：
  *   - 150 槽表与内部表中 mr_state 的安装；
  *   - `mr_c_function_new` 载荷加载、P/helper 写回；
- *   - 真实槽 125 的 `$` ram 文件解析、gzip 同步解压与 filelen+4 兼容输出。
+ *   - 真实槽 125 的 `$` ram 文件解析、gzip 同步解压与 filelen+4 兼容输出；
+ *   - 音频 / 震动槽 55–58 的 `RealExtAudioPort` 参数转发与容错（ADR-0026）。
  */
 
 import { gzipSync } from "node:zlib";
@@ -176,6 +177,40 @@ const CACHE_SYNC_HELPER_WORDS = [
   0xe594_420c, // ldr r4, [r4, #0x20c] ; table[131] mr_TestCom1
   0xe12f_ff34, // blx r4
   0xe8bd_8010, // pop {r4, pc}
+];
+
+/** helper：保存输入指针到 r5；调用 mr_playSound(type=1, r5, r3, loop=1) 并返回结果。 */
+const PLAY_SOUND_HELPER_WORDS = [
+  0xe92d_4070, // push {r4, r5, r6, lr}
+  0xe1a0_5002, // mov r5, r2
+  0xe1a0_6003, // mov r6, r3
+  0xe24f_4054, // sub r4, pc, #0x54 -> image+0
+  0xe594_4000, // ldr r4, [r4]       ; table
+  0xe594_40e4, // ldr r4, [r4, #228] ; table[57] mr_playSound
+  0xe3a0_0001, // mov r0, #1         ; type = WAV
+  0xe1a0_1005, // mov r1, r5         ; data
+  0xe1a0_2006, // mov r2, r6         ; dataLen
+  0xe3a0_3001, // mov r3, #1         ; loop
+  0xe12f_ff34, // blx r4
+  0xe8bd_8070, // pop {r4, r5, r6, pc}
+];
+
+/** helper：调用 mr_startShake(250) 后调用 mr_stopShake()，再调用 mr_stopSound(1)，返回 stopSound 结果。 */
+const SHAKE_STOP_HELPER_WORDS = [
+  0xe92d_4030, // push {r4, r5, lr}
+  0xe24f_504c, // sub r5, pc, #0x4c -> image+0
+  0xe595_4000, // ldr r4, [r5]       ; table
+  0xe594_40dc, // ldr r4, [r4, #220] ; table[55] mr_startShake
+  0xe3a0_00fa, // mov r0, #250
+  0xe12f_ff34, // blx r4
+  0xe595_4000, // ldr r4, [r5]       ; table
+  0xe594_40e0, // ldr r4, [r4, #224] ; table[56] mr_stopShake
+  0xe12f_ff34, // blx r4
+  0xe595_4000, // ldr r4, [r5]       ; table
+  0xe594_40e8, // ldr r4, [r4, #232] ; table[58] mr_stopSound
+  0xe3a0_0001, // mov r0, #1
+  0xe12f_ff34, // blx r4
+  0xe8bd_8030, // pop {r4, r5, pc}
 ];
 
 describe("RealExtRuntime", () => {
@@ -557,6 +592,78 @@ describe("RealExtRuntime", () => {
       expect(runtime.readU32((target + 8) >>> 0)).toBe(0xdead_beef);
     } finally {
       runtime.close();
+    }
+  });
+
+  it("音频端口把 mr_playSound 参数与数据转发给宿主，异常时返回 MR_FAILED", async () => {
+    const seen: Array<{ type: number; data: number[]; loop: boolean }> = [];
+    const runtime = await RealExtRuntime.create({
+      filesystem: { read: () => undefined },
+      audio: {
+        playSound: (type, data, loop) => {
+          seen.push({ type, data: [...data], loop });
+          if (type === 1 && data.length === 4) return 0;
+          throw new Error("boom");
+        },
+      },
+    });
+    try {
+      const image = buildMinimalExt(PLAY_SOUND_HELPER_WORDS);
+      runtime.loadExtension({ bytes: image, length: image.length }, 0);
+      const sound = new Uint8Array([0x52, 0x49, 0x46, 0x46]); // "RIFF"
+      const pointer = runtime.register(sound);
+      const call = runtime.callExtension({ pointer, length: 4 }, sound.length);
+      expect(call.returnValue | 0).toBe(0);
+      expect(seen).toEqual([{ type: 1, data: [0x52, 0x49, 0x46, 0x46], loop: true }]);
+
+      // 输入登记指针长度为 2 时 playSound 抛错 → 槽返回 -1，不中断 Guest。
+      const shortPointer = runtime.register(new Uint8Array([1, 2]));
+      const failed = runtime.callExtension({ pointer: shortPointer, length: 2 }, 2);
+      expect(failed.returnValue | 0).toBe(-1);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("震动与停止声音槽转发到音频端口，未接端口时假装成功", async () => {
+    const events: string[] = [];
+    const runtime = await RealExtRuntime.create({
+      filesystem: { read: () => undefined },
+      audio: {
+        startShake: (ms) => {
+          events.push(`shake:${ms}`);
+          return 0;
+        },
+        stopShake: () => {
+          events.push("stopShake");
+          return 0;
+        },
+        stopSound: (type) => {
+          events.push(`stop:${type}`);
+          return 0;
+        },
+      },
+    });
+    try {
+      const image = buildMinimalExt(SHAKE_STOP_HELPER_WORDS);
+      runtime.loadExtension({ bytes: image, length: image.length }, 0);
+      const call = runtime.callExtension({ bytes: new Uint8Array(0), length: 0 }, 0);
+      expect(call.returnValue | 0).toBe(0);
+      expect(events).toEqual(["shake:250", "stopShake", "stop:1"]);
+    } finally {
+      runtime.close();
+    }
+
+    const bare = await RealExtRuntime.create({
+      filesystem: { read: () => undefined },
+    });
+    try {
+      const image = buildMinimalExt(SHAKE_STOP_HELPER_WORDS);
+      bare.loadExtension({ bytes: image, length: image.length }, 0);
+      const call = bare.callExtension({ bytes: new Uint8Array(0), length: 0 }, 0);
+      expect(call.returnValue | 0).toBe(0);
+    } finally {
+      bare.close();
     }
   });
 });
