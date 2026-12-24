@@ -16,13 +16,20 @@
  *     队列，并丢弃后续到达的 PCM；`setVolume()` 映射 Guest 音量到增益；
  *   - 真实 .ext 整段声音（`playSound`/`stopSound`）与震动（`startShake`/
  *     `stopShake`）走独立的 `AudioBufferSourceNode` 通道与 `navigator.vibrate`
- *     （见 ADR-0026），不占用 PCM 流式队列；MIDI/AMR 无浏览器解码器时明确失败。
+ *     （见 ADR-0026），不占用 PCM 流式队列；MIDI 由宿主侧 SMF 合成器渲染
+ *     （见 ADR-0027），AMR 无解码器时明确失败。
  *
  * 与浏览器 API 的接触通过可注入的 `AudioHost` 抽象完成，Node 测试可用假实现。
  */
 
 import type { AudioFormat, AudioSink } from "@gausszhou/mrp";
-import { EXT_SOUND_PCM, isExtSoundPlayable } from "./extSound.ts";
+import {
+  EXT_SOUND_MIDI,
+  EXT_SOUND_PCM,
+  isExtSoundPlayable,
+} from "./extSound.ts";
+import { parseMidiScore } from "./midi/smf.ts";
+import { renderMidiScore } from "./midi/synth.ts";
 import type { MrpAudioStats } from "./audio/mrp-audio-processor.js";
 import processorUrl from "./audio/mrp-audio-processor.js?url";
 
@@ -245,6 +252,45 @@ const INITIAL_STATS: MrpAudioStats = {
   maxFrames: 0,
 };
 
+/**
+ * 把 SMF 字节解析并合成为 `AudioBuffer`（ADR-0027）。
+ *
+ * 解析失败（非法 / 不可信结构）、乐谱一个音符都没有（合法但静音的 SMF，例如只有
+ * tempo 与 endOfTrack）或渲染出 0 帧时返回 `null`，调用方据此同步返回 `MR_FAILED`。
+ * 0 音符必须判失败：否则会分配一整段全零缓冲「假装播放」，正是 ADR-0026 否决的
+ * 那种把静默失败伪装成成功的做法。渲染采样率跟随宿主上下文，避免多一次重采样。
+ *
+ * `createBuffer` 由调用方绑定后传入：宿主上下文可能没有该方法（见 `AudioHost` 的可选
+ * 声明），由 `#startClip` 统一判定一次并享受类型收窄，不在每条分支重复守卫。
+ */
+function renderMidiBuffer(
+  context: AudioContextLike,
+  createBuffer: (channels: number, length: number, sampleRate: number) => AudioBufferLike,
+  data: ArrayBuffer,
+): AudioBufferLike | null {
+  let rendered: ReturnType<typeof renderMidiScore>;
+  try {
+    const score = parseMidiScore(new Uint8Array(data));
+    // 先判音符数再渲染：0 音符时省掉整段分配（41 秒双声道约 14 MB）。
+    if (score.notes.length === 0) return null;
+    rendered = renderMidiScore(score, { sampleRate: context.sampleRate });
+  } catch {
+    // 非法 SMF 或内存不足：交给调用方计入 clipFailed。
+    return null;
+  }
+  if (rendered.frames <= 0) return null;
+  if (rendered.renderedNotes <= 0) return null;
+  const buffer = createBuffer(
+    rendered.channels.length,
+    Math.max(1, rendered.frames),
+    rendered.sampleRate,
+  );
+  for (let index = 0; index < rendered.channels.length; index += 1) {
+    buffer.getChannelData(index).set(rendered.channels[index] ?? new Float32Array(0));
+  }
+  return buffer;
+}
+
 export class WebAudioSink implements AudioSink {
   readonly #host: AudioHost;
   readonly #maxQueuedSeconds: number;
@@ -394,9 +440,10 @@ export class WebAudioSink implements AudioSink {
 
   /**
    * 整段声音播放（真实 .ext `mr_playSound`，槽 57）：type 0=MIDI、1=WAV、
-   * 2=MP3、3=AMR、4=PCM（8 kHz 16 位小端单声道）。WAV/MP3 经
-   * `decodeAudioData` 异步解码，PCM 按 8 kHz 单声道同步建缓冲；MIDI/AMR 与
-   * 未知类型浏览器无通用解码器，同步返回 -1（不假装播放，见 ADR-0026）。
+   * 2=MP3、3=AMR、4=PCM（8 kHz 16 位小端单声道）。MIDI(0) 由宿主的 SMF
+   * 合成器离线渲染成缓冲（ADR-0027），WAV/MP3 经 `decodeAudioData` 异步解码，
+   * PCM 按 8 kHz 单声道同步建缓冲；AMR 与未知类型没有解码器，同步返回 -1
+   * （不假装播放，见 ADR-0026）。
    * 同 type 再次播放会先停掉旧声，`loop` 时循环。
    * 返回 0（MR_SUCCESS）/ -1（MR_FAILED），与参考固件一致。
    */
@@ -409,7 +456,7 @@ export class WebAudioSink implements AudioSink {
       this.#clipFailed += 1;
       return -1;
     }
-    // MIDI(0) / AMR(3) 与未知类型：类型在同步阶段即可判定，直接失败，
+    // AMR(3) 与未知类型没有可用解码器：类型在同步阶段即可判定，直接失败，
     // 不让 Guest 误以为已播放（ADR-0026「被否决的备选」）。
     if (!isExtSoundPlayable(type)) {
       this.#clipFailed += 1;
@@ -510,20 +557,33 @@ export class WebAudioSink implements AudioSink {
       this.#clipStarted += 1;
       this.#resumeContext(context);
     };
+    // PCM / MIDI 都同步建 `AudioBuffer`，缺 `createBuffer` 时统一在这里失败，
+    // 不必每个分支各判一次。绑定一次同时把可选方法收窄成可调用签名。
+    const createBuffer = context.createBuffer?.bind(context);
     if (type === EXT_SOUND_PCM) {
       // MR_SOUND_PCM：8 kHz 16 位小端单声道，按整段解码（短片段循环用）。
-      if (typeof context.createBuffer !== "function") return false;
+      if (createBuffer === undefined) return false;
       const samples = new Int16Array(
         data,
         0,
         Math.floor(data.byteLength / 2),
       );
       const frames = samples.length;
-      const buffer = context.createBuffer(1, Math.max(1, frames), 8000);
+      const buffer = createBuffer(1, Math.max(1, frames), 8000);
       const channel = buffer.getChannelData(0);
       for (let index = 0; index < frames; index += 1) {
         channel[index] = (samples[index] ?? 0) / 32768;
       }
+      start(buffer);
+      return true;
+    }
+    if (type === EXT_SOUND_MIDI) {
+      // SMF：浏览器没有通用 MIDI 合成器，宿主自行渲染成两条 Float32 声道
+      // （ADR-0027）。渲染是同步 CPU 计算，真实样本最长约 60 秒 ≈ 270 ms；
+      // 解析失败 / 无可播放音符都算失败，让 Guest 看到 -1 而不是假装播放。
+      if (createBuffer === undefined) return false;
+      const buffer = renderMidiBuffer(context, createBuffer, data);
+      if (buffer === null) return false;
       start(buffer);
       return true;
     }

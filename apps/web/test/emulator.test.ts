@@ -367,11 +367,19 @@ describe("SessionWorkerHost 协议", () => {
     const port = received?.extAudio;
     expect(port?.playSound).toBeDefined();
 
-    // PCM(4) / WAV(1) / MP3(2) 受理并回 0；MIDI(0) / AMR(3) / 未知同步失败。
+    // PCM(4) / WAV(1) / MP3(2) / MIDI(0) 受理并回 0；AMR(3) / 未知同步失败。
+    // MIDI 的 SMF 渲染在主线程完成，Worker 侧只能按类型判定（ADR-0027）。
     expect(port?.playSound?.(4, new Uint8Array([0, 1]), false)).toBe(0);
     expect(port?.playSound?.(1, new Uint8Array([1]), false)).toBe(0);
     expect(port?.playSound?.(2, new Uint8Array([1]), false)).toBe(0);
-    expect(port?.playSound?.(0, new Uint8Array([1]), false)).toBe(-1);
+    expect(port?.playSound?.(0, new Uint8Array([1]), false)).toBe(0);
+    expect(
+      messages.some(
+        (message) =>
+          message.type === "ext-sound" &&
+          (message as { soundType?: number }).soundType === 0,
+      ),
+    ).toBe(true);
     expect(port?.playSound?.(3, new Uint8Array([1]), false)).toBe(-1);
     expect(port?.playSound?.(9, new Uint8Array([1]), false)).toBe(-1);
 

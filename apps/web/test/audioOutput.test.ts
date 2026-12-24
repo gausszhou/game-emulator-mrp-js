@@ -457,7 +457,53 @@ describe("WebAudioSink", () => {
     expect(sink.getStats().clipStarted).toBe(2);
   });
 
-  it("WAV/MP3 经 decodeAudioData 进入整段通道，MIDI/AMR/空数据/未启用明确失败", async () => {
+  it("整段 MIDI（SMF）由宿主侧合成后送入整段通道，非法 SMF 同步失败", async () => {
+    const host = new FakeHost();
+    const sink = new WebAudioSink({ host });
+    // 单轨：C4 一个音符，96 PPQ，时长 1 拍 = 0.5 秒。
+    const smf = Uint8Array.from([
+      0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, // MThd
+      0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 12, // MTrk，长度 12
+      0x00, 0x90, 60, 100, // noteOn C4
+      0x60, 0x80, 60, 0, // noteOff C4（96 tick）
+      0x00, 0xff, 0x2f, 0x00, // endOfTrack
+      0x00, 0x00, // 补齐到 12 字节（解析器不会读到）
+    ]);
+    expect(sink.playSound(0, smf, true)).toBe(0);
+    expect(host.context.buffers).toHaveLength(1);
+    const buffer = host.context.buffers[0]!;
+    expect(buffer).toMatchObject({
+      numberOfChannels: 2,
+      sampleRate: host.context.sampleRate,
+    });
+    // 0.5 秒 @16 kHz = 8000 帧。
+    expect(buffer.length).toBe(8000);
+    const left = buffer.getChannelData(0);
+    expect(left.some((sample) => Math.abs(sample) > 0.01)).toBe(true);
+    expect(host.context.sources[0]!.loop).toBe(true);
+    expect(sink.getStats()).toMatchObject({ clipStarted: 1, clipFailed: 0 });
+
+    // 非法 SMF（魔数不对）同步返回 MR_FAILED，不假装播放。
+    const broken = new Uint8Array(smf);
+    broken[0] = 0x00;
+    expect(sink.playSound(0, broken, false)).toBe(-1);
+    expect(host.context.sources).toHaveLength(1);
+    expect(sink.getStats().clipFailed).toBe(1);
+
+    // 合法但 0 音符的 SMF（只有 tempo + endOfTrack）：必须同步失败，
+    // 否则会分配一整段全零缓冲"假装播放"（ADR-0027 决策 4）。
+    const silent = Uint8Array.from([
+      0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, // MThd
+      0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 11, // MTrk，长度 11
+      0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20, // tempo 500000us
+      0x83, 0x60, 0xff, 0x2f, 0x00, // 4 拍后 endOfTrack
+    ]);
+    expect(sink.playSound(0, silent, false)).toBe(-1);
+    expect(host.context.buffers).toHaveLength(1);
+    expect(sink.getStats().clipFailed).toBe(2);
+  });
+
+  it("WAV/MP3 经 decodeAudioData 进入整段通道，AMR/空数据/未启用明确失败", async () => {
     const host = new FakeHost();
     const sink = new WebAudioSink({ host });
     const wav = new TextEncoder().encode("RIFF....WAVE");
@@ -468,17 +514,16 @@ describe("WebAudioSink", () => {
     expect(host.context.sources).toHaveLength(1);
     expect(sink.getStats().clipStarted).toBe(1);
 
-    // MIDI / AMR / 未知类型在同步阶段即可判定，直接返回 MR_FAILED（ADR-0026）。
-    expect(sink.playSound(0, wav, false)).toBe(-1);
+    // AMR / 未知类型没有可用解码器，同步返回 MR_FAILED（ADR-0026）。
     expect(sink.playSound(3, wav, false)).toBe(-1);
     expect(sink.playSound(9, wav, false)).toBe(-1);
     await flush();
-    expect(sink.getStats().clipFailed).toBe(3);
+    expect(sink.getStats().clipFailed).toBe(2);
 
     expect(sink.playSound(1, new Uint8Array(0), false)).toBe(-1);
     sink.setEnabled(false);
     expect(sink.playSound(4, wav, false)).toBe(-1);
-    expect(sink.getStats().clipFailed).toBe(5);
+    expect(sink.getStats().clipFailed).toBe(4);
     sink.dispose();
     expect(sink.playSound(4, wav, false)).toBe(-1);
   });

@@ -474,18 +474,21 @@ function createCallbacks(): ClientCallbacks {
     },
     onExtSound: (kind, soundType, data, loop) => {
       if (kind === "stop") {
-        audioSink?.stopSound(soundType);
-        return;
+        return audioSink?.stopSound(soundType);
       }
       // 协议保证 play 消息一定带数据；缺失时按丢弃处理，不退化成停声。
-      if (data !== undefined) audioSink?.playSound(soundType, data, loop);
+      if (data === undefined) return -1;
+      // 返回值必须回给 Guest：MIDI 的 SMF 解析失败、AMR 无解码器时这里是 -1，
+      // 吞掉返回值会让 Guest 误以为已在播放（ADR-0026 / ADR-0027）。
+      return audioSink?.playSound(soundType, data, loop) ?? -1;
     },
     onExtShake: (kind, ms) => {
+      // 震动缺席时回落到 0 而不是 -1：ADR-0026 约定无震动硬件（桌面端常态）
+      // 仍返回 MR_SUCCESS，audioSink 尚未创建时同理，避免 Guest 走失败分支。
       if (kind === "start") {
-        audioSink?.startShake(ms ?? 0);
-      } else {
-        audioSink?.stopShake();
+        return audioSink?.startShake(ms ?? 0) ?? 0;
       }
+      return audioSink?.stopShake() ?? 0;
     },
   };
 }

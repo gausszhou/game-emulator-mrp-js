@@ -96,8 +96,8 @@ export interface LocalEmulatorClientOptions {
  * 构造 Local（同线程）路径的真实 `.ext` 音频端口。
  *
  * 与 Worker 路径的关键差异：Local 与宿主回调同线程，`onExtSound` 的返回值
- * （例如 `WebAudioSink` 对 MIDI / AMR 返回的 `MR_FAILED`）可以**同步**回给
- * Guest；Worker 路径跨线程拿不到解码结果，只能按类型判定可播放性
+ * （例如 `WebAudioSink` 对 AMR 或非法 SMF 返回的 `MR_FAILED`）可以**同步**回给
+ * Guest；Worker 路径跨线程拿不到解码 / 渲染结果，只能按类型判定可播放性
  * （`isExtSoundPlayable`）。返回值省略时按 `MR_SUCCESS(0)` 处理。
  */
 export function createLocalExtAudioPort(
