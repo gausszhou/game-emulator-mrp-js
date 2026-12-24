@@ -27,7 +27,10 @@
 > 字形提供者已接入（[ADR-0013](./docs/adr/0013-real-ext-abi-runtime.md)、
 > [ADR-0014](./docs/adr/0014-real-ext-graphics-input-bridge.md)）；真实文件槽按
 > `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 存档写入与跨 VFS 读取已有小范围
-> 验证（[ADR-0015](./docs/adr/0015-real-ext-paths-and-vfs-saves.md)）。`pnpm e2e:real` 可启动
+> 验证（[ADR-0015](./docs/adr/0015-real-ext-paths-and-vfs-saves.md)），Web 宿主已接入
+> 持久化 `SandboxStorage`（按包 SHA-256 命名空间、OPFS→IndexedDB→内存，见
+> [ADR-0025](./docs/adr/0025-web-host-sandbox-storage-persistence.md)），刷新页面后
+> 同一 `.mrp` 的存档可保留。`pnpm e2e:real` 可启动
 > PvZ `start.mr`、显示真实画面并响应软键 / 指针输入；追加 `--press 112 --post-frames 360`
 > 可复现“提示确认 → 加载 → 主菜单”的交互与真实脏帧输出。启动预算拆分与真实 150 槽表
 > 补齐后，PvZ、反恐特警2、超级魂斗罗、幻想三国四个本地真实样本均已加载运行
@@ -93,7 +96,8 @@
   模式；应用商店预置五个在线 `.mrp`（[ADR-0019](./docs/adr/0019-online-app-store.md)），
   不提供侧边栏 / 抽屉，设置面板参考 J2ME 宿主补齐运行、画面、按键与调试选项；Canvas
   负责 RGB565→RGBA 上屏、缩放 / 截图，样本库按 OPFS → IndexedDB → 内存降级并可在
-  应用列表管理，另带可选的 vConsole 调试面板；网络
+  应用列表管理，Guest 存档经持久化沙盒存储按包命名空间落盘、刷新可恢复
+  （[ADR-0025](./docs/adr/0025-web-host-sandbox-storage-persistence.md)），另带可选的 vConsole 调试面板；网络
   通过 WebSocket 异步驱动并触发 Guest 网络事件回调，音频通过 Web Audio + AudioWorklet
   播放并处理欠载 / 上溢；详见
   [apps/web/README.md](./apps/web/README.md)。

@@ -24,6 +24,7 @@ import {
   VirtualFileSystem,
   type SandboxStorage,
 } from "@gausszhou/mrp";
+import { requestResult, transactionDone } from "./idb.ts";
 
 export type SandboxStorageBackendKind = "opfs" | "indexeddb" | "memory";
 
@@ -203,6 +204,14 @@ function base64ToBytes(text: string): Uint8Array {
   return bytes;
 }
 
+/** 首次打开尚无存档快照时 OPFS 抛出的错误（按名字识别）。 */
+function isNotFoundError(error: unknown): boolean {
+  return (
+    error instanceof DOMException &&
+    (error.name === "NotFoundError" || error.name === "NoModificationAllowedError")
+  );
+}
+
 /** OPFS 后端：每命名空间一个目录，整份快照存为 `vfs.json`（路径→base64）。 */
 export class OpfsSandboxStorageBackend implements SandboxStorageBackend {
   readonly kind = "opfs" as const;
@@ -225,24 +234,41 @@ export class OpfsSandboxStorageBackend implements SandboxStorageBackend {
   }
 
   async load(namespace: string): Promise<Map<string, Uint8Array>> {
+    let directory: FileSystemDirectoryHandle;
     try {
-      const directory = await this.#namespaceDir(namespace, false);
-      const handle = await directory.getFileHandle(OPFS_SNAPSHOT_FILE);
-      const parsed = JSON.parse(await (await handle.getFile()).text()) as {
-        files?: unknown;
-      };
-      if (!Array.isArray(parsed.files)) return new Map();
-      const files = new Map<string, Uint8Array>();
-      for (const entry of parsed.files) {
-        if (!Array.isArray(entry) || entry.length !== 2) continue;
-        const [path, encoded] = entry as [unknown, unknown];
-        if (typeof path !== "string" || typeof encoded !== "string") continue;
-        files.set(path, base64ToBytes(encoded));
-      }
-      return files;
-    } catch {
-      return new Map();
+      directory = await this.#namespaceDir(namespace, false);
+    } catch (error) {
+      // 首次打开、目录尚不存在 → 空存档；其余错误上抛由 openSandboxStorage 降级。
+      if (isNotFoundError(error)) return new Map();
+      throw error;
     }
+    let handle: FileSystemFileHandle;
+    try {
+      handle = await directory.getFileHandle(OPFS_SNAPSHOT_FILE);
+    } catch (error) {
+      if (isNotFoundError(error)) return new Map();
+      throw error;
+    }
+    // 快照已存在：内容损坏属于真实故障，必须上抛（由外层降级到下一后端并经
+    // onError 上报），不能像“无档读取”一样静默当空存档，否则后续 save 会覆盖.
+    const parsed = JSON.parse(await (await handle.getFile()).text()) as {
+      files?: unknown;
+    };
+    if (!Array.isArray(parsed.files)) {
+      throw new Error(`沙盒存档快照损坏（命名空间 ${namespace}）`);
+    }
+    const files = new Map<string, Uint8Array>();
+    for (const entry of parsed.files) {
+      if (!Array.isArray(entry) || entry.length !== 2) {
+        throw new Error(`沙盒存档快照损坏（命名空间 ${namespace}）`);
+      }
+      const [path, encoded] = entry as [unknown, unknown];
+      if (typeof path !== "string" || typeof encoded !== "string") {
+        throw new Error(`沙盒存档快照损坏（命名空间 ${namespace}）`);
+      }
+      files.set(path, base64ToBytes(encoded));
+    }
+    return files;
   }
 
   async save(
@@ -280,24 +306,6 @@ const IDB_STORE = "vfs";
 interface IdbVfsRecord {
   readonly id: string;
   readonly files: readonly (readonly [string, Uint8Array])[];
-}
-
-function requestResult<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.error ?? new Error("IndexedDB 请求失败"));
-  });
-}
-
-function transactionDone(transaction: IDBTransaction): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error("IndexedDB 事务失败"));
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("IndexedDB 事务被中止"));
-  });
 }
 
 /** IndexedDB 后端：每命名空间一条记录（路径→原始字节，无 base64 膨胀）。 */
@@ -374,14 +382,14 @@ export async function packageNamespace(bytes: Uint8Array): Promise<string> {
       // 非安全上下文等环境下回退到同步指纹
     }
   }
-  let first = 0x811c9dc5;
-  let second = 0x1000193;
+  let fnvA = 0x811c9dc5;
+  let fnvB = 0x1000193;
   for (const byte of copy) {
-    first = Math.imul(first ^ byte, 0x01000193) >>> 0;
-    second = Math.imul(second ^ (byte + copy.length), 0x85ebca6b) >>> 0;
+    fnvA = Math.imul(fnvA ^ byte, 0x01000193) >>> 0;
+    fnvB = Math.imul(fnvB ^ (byte + copy.length), 0x85ebca6b) >>> 0;
   }
   const hex = (value: number): string => value.toString(16).padStart(8, "0");
-  return `pkg-fnv-${hex(first)}${hex(second)}-${copy.length.toString(16)}`;
+  return `pkg-fnv-${hex(fnvA)}${hex(fnvB)}-${copy.length.toString(16)}`;
 }
 
 export interface OpenSandboxStorageOptions {

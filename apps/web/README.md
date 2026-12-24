@@ -22,8 +22,14 @@ MRP 模拟器的 **浏览器宿主**（Vue 3 + Vite + TypeScript）：唯一允�
   （ADR-0014），Web 画布会呈现真实扩展绘制的画面，软键 / 方向 / OK / 指针事件会派发
   到真实扩展；Worker 通过 `glyphProvider` 用 `OffscreenCanvas` 生成 8x16 / 16x16 点阵
   字形，使没有包内 `system/gb16.uc2` 时也能显示中文文字（取决于宿主 CJK 字体）。
-  音频 / 网络槽、存档与内部表 Lua C API 仍未完善；真实 ABI 的加载 / 调用 / 定时器计数
-  可在 `diagnostics().lua` 中查看。
+  音频 / 网络槽与内部表 Lua C API 仍未完善；真实 ABI 的加载 / 调用 / 定时器计数
+  可在 `diagnostics().lua` 中查看。存档持久化已接入（见下「存档持久化」条）。
+- **存档持久化**：`sandboxStorage.ts` 的 `CachedSandboxStorage`（同步接口、异步落盘）
+  按包内容 SHA-256 命名空间，经 OPFS → IndexedDB → 内存探测打开；Local 与 Worker
+  两条宿主路径在 `load` 时预加载并注入会话 VFS，`dispose` / 切样本前 `flush`。
+  落盘失败经适配器 `onError` 与宿主回调 / 错误协议上报，不静默假装已保存；
+  无可用后端时退回内存并保留 `backend` 诊断字段。刷新页面后同一 `.mrp` 的存档
+  可恢复（决策见 [ADR-0025](../../docs/adr/0025-web-host-sandbox-storage-persistence.md)）。
 - **模拟器 Worker**：`emulator/protocol.ts` 消息协议、`sessionHost.ts` 纯逻辑
   Worker 协议处理、`session.worker.ts` Worker 入口、`emulator/client.ts` 的
   `WorkerEmulatorClient` / `LocalEmulatorClient`；帧像素以 RGBA `ArrayBuffer` 转移，
@@ -132,7 +138,7 @@ pnpm demo:mrp            # 重新生成 public/samples/hello.mrp
     调试验收截图统一保存在 `.tmp/screenshots/`（不提交）。
 
 Node 端对应测试：`apps/web/test/display.test.ts`、`input.test.ts`、`storage.test.ts`、
-`emulator.test.ts`、`networkDriver.test.ts`、`audioOutput.test.ts`、
+`emulator.test.ts`、`sandboxStorage.test.ts`、`networkDriver.test.ts`、`audioOutput.test.ts`、
 `audioPipeline.test.ts`、`diagnosticsReport.test.ts`、`loop.test.ts`、
 `shortcuts.test.ts`、`vconsole.test.ts`、`osShell.test.ts`、`osMode.test.ts`、
 `osStore.test.ts`，以及根目录

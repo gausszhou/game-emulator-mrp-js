@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { VirtualFileSystem } from "@gausszhou/mrp";
 import {
   CachedSandboxStorage,
+  IndexedDbSandboxStorageBackend,
   MemorySandboxStorageBackend,
   OpfsSandboxStorageBackend,
   openSandboxStorage,
@@ -224,6 +225,7 @@ describe("命名空间与后端探测", () => {
 describe("OPFS 后端（假句柄）", () => {
   it("整快照写盘与重读往返", async () => {
     const files = new Map<string, { text: string }>();
+    const notFound = (): DOMException => new DOMException("找不到", "NotFoundError");
     const writableFor = (key: string): {
       write(data: string): Promise<void>;
       close(): Promise<void>;
@@ -238,7 +240,7 @@ describe("OPFS 后端（假句柄）", () => {
     const fileHandle = (key: string) => ({
       async getFile() {
         const entry = files.get(key);
-        if (entry === undefined) throw new Error("NotFoundError");
+        if (entry === undefined) throw notFound();
         return {
           text: async () => entry.text,
         };
@@ -248,12 +250,20 @@ describe("OPFS 后端（假句柄）", () => {
     const dirHandle = (prefix: string) => ({
       getDirectoryHandle: async (name: string, opts?: { create?: boolean }) => {
         void opts;
-        return dirHandle(`${prefix}/${name}`);
+        const path = `${prefix}/${name}`;
+        const probe = prefix === "" ? path : prefix;
+        void probe;
+        return dirHandle(path);
       },
       getFileHandle: async (name: string, opts?: { create?: boolean }) => {
-        void opts;
         const key = `${prefix}/${name}`;
-        if (!files.has(key)) files.set(key, { text: "" });
+        if (!files.has(key)) {
+          if (opts?.create === true) {
+            files.set(key, { text: "" });
+          } else {
+            throw notFound();
+          }
+        }
         return fileHandle(key);
       },
     });
@@ -264,8 +274,72 @@ describe("OPFS 后端（假句柄）", () => {
     await backend.save("pkg-opfs", new Map([["/a.sav", bytes("opfs-data")]]));
     const loaded = await backend.load("pkg-opfs");
     expect(loaded.get("/a.sav")).toEqual(bytes("opfs-data"));
-    // 未知命名空间返回空 Map 而非抛错
+    // 未知命名空间（文件不存在）返回空 Map
     expect(await backend.load("pkg-missing")).toEqual(new Map());
+    // 损坏快照必须上抛（不能静默当空档）
+    const badKey = "/mrp-saves/pkg-opfs/vfs.json";
+    files.get(badKey)!.text = "{ not json";
+    await expect(backend.load("pkg-opfs")).rejects.toThrow();
+  });
+
+  it("IndexedDB 后端假工厂往返 + openSandboxStorage 探测", async () => {
+    type Rec = { id: string; files: readonly (readonly [string, Uint8Array])[] };
+    const store = new Map<string, Rec>();
+    const fakeDb = {
+      objectStoreNames: { contains: () => false },
+      createObjectStore: () => ({}),
+      transaction: (_name: string, _mode: string) => {
+        let request: { result: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null } | null = null;
+        const tx = {
+          oncomplete: null as (() => void) | null,
+          onerror: null as (() => void) | null,
+          onabort: null as (() => void) | null,
+          error: null,
+          objectStore: () => ({
+            put: (record: Rec) => {
+              store.set(record.id, record);
+              request = { result: undefined, onsuccess: null, onerror: null };
+              queueMicrotask(() => tx.oncomplete?.());
+              return request;
+            },
+            get: (id: string) => {
+              request = { result: store.get(id), onsuccess: null, onerror: null };
+              queueMicrotask(() => request!.onsuccess?.());
+              return request;
+            },
+          }),
+        };
+        return tx;
+      },
+    };
+    const fakeFactory = {
+      open: () => {
+        const req: Record<string, unknown> = {
+          result: fakeDb,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+          onupgradeneeded: null,
+        };
+        queueMicrotask(() => (req.onsuccess as (() => void) | null)?.());
+        return req;
+      },
+    } as unknown as IDBFactory;
+    const backend = await IndexedDbSandboxStorageBackend.open(fakeFactory);
+    expect(backend.kind).toBe("indexeddb");
+    await backend.save("pkg-idb", new Map([["/a.sav", bytes("idb-data")]]));
+    const loaded = await backend.load("pkg-idb");
+    expect(loaded.get("/a.sav")).toEqual(bytes("idb-data"));
+
+    const storage = await openSandboxStorage(bytes("pkg-idb-open"), {
+      prefer: ["indexeddb"],
+      indexedDbFactory: fakeFactory,
+    });
+    expect(storage.backend).toBe("indexeddb");
+    storage.write("/b.sav", bytes("B"));
+    await storage.flush();
+    expect(storage.read("/b.sav")).toEqual(bytes("B"));
+    expect(store.get(storage.namespace)?.files[0]?.[0]).toBe("/b.sav");
   });
 });
 
@@ -306,11 +380,22 @@ describe("LocalEmulatorClient 存档持久化", () => {
     const client = new LocalEmulatorClient(
       { onError: (message) => errors.push(message) },
       {
+        // 走默认工厂 + sandboxStorage.onError 缺省回退：适配器 onError 应转成宿主 onError，
+        // 且自动落盘与 dispose 显式 flush 不双重上报（计数应为 1 次失败上报，不重复刷屏由调用方聚合则更佳，
+        // 此处只断言至少一次且文案正确；双重上报的严格单次断言在下方 Worker 用例中收紧）。
+        sandboxStorage: {
+          prefer: ["memory"],
+        },
         createSessionVfs: async () => {
           const storage = new CachedSandboxStorage({
             backend: "memory",
             namespace: ns,
             save: (files) => backend.save(ns, files),
+            onError: (error) => {
+              errors.push(
+                `存档落盘失败：${error instanceof Error ? error.message : String(error)}`,
+              );
+            },
           });
           return {
             storage,

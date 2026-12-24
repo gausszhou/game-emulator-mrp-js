@@ -14,6 +14,8 @@
  * 在失败时自动降级。所有 `.mrp` 字节保持原始形式（不做解析 / 执行）。
  */
 
+import { requestResult, transactionDone } from "./idb.ts";
+
 export type SampleStoreBackend = "opfs" | "indexeddb" | "memory";
 
 export interface SampleSummary {
@@ -147,24 +149,6 @@ interface IndexedDbRecord {
   readonly size: number;
   readonly addedAt: number;
   readonly bytes: Uint8Array;
-}
-
-function requestResult<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.error ?? new Error("IndexedDB 请求失败"));
-  });
-}
-
-function transactionDone(transaction: IDBTransaction): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error("IndexedDB 事务失败"));
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error("IndexedDB 事务被中止"));
-  });
 }
 
 /** IndexedDB 样本库。 */

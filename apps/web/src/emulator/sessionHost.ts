@@ -120,13 +120,21 @@ export class SessionWorkerHost {
     this.#createNetworkDriver =
       options.createNetworkDriver ?? (() => new BrowserNetworkDriver());
     this.#glyphProvider = options.glyphProvider;
+    // 运行期自动落盘失败经适配器 onError 转为 error 协议上报（显式 flush 处
+    // 不再重复上报，避免一次失败报两次；#runFlush 已调 onError）。
+    const reportStorageError = (error: unknown): void => {
+      this.#postError(
+        `存档落盘失败：${error instanceof Error ? error.message : String(error)}`,
+        undefined,
+      );
+    };
     this.#createSessionVfs =
       options.createSessionVfs ??
       ((packageBytes) =>
-        createPersistentSessionVfs(
-          packageBytes,
-          options.sandboxStorage ?? {},
-        ));
+        createPersistentSessionVfs(packageBytes, {
+          ...(options.sandboxStorage ?? {}),
+          onError: options.sandboxStorage?.onError ?? reportStorageError,
+        }));
     this.#audioSink = {
       play: (samples, format: AudioFormat) => {
         if (!this.#audioEnabled) return;
@@ -239,12 +247,9 @@ export class SessionWorkerHost {
     this.#session = undefined;
     this.#sessionVfs = undefined;
     if (sessionVfs !== undefined) {
-      await sessionVfs.flush().catch((error: unknown) => {
-        this.#postError(
-          `存档落盘失败：${error instanceof Error ? error.message : String(error)}`,
-          undefined,
-        );
-      });
+      // 落盘失败时适配器已通过 onError 上报一次，这里只吞掉 flush 的拒绝，
+      // 避免与适配器回调双重上报。
+      await sessionVfs.flush().catch(() => undefined);
     }
   }
 

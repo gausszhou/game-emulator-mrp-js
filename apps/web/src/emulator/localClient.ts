@@ -110,13 +110,24 @@ export class LocalEmulatorClient implements EmulatorClient {
     options: LocalEmulatorClientOptions = {},
   ) {
     this.#callbacks = callbacks;
+    // 运行期自动落盘失败经适配器 onError 上报（flush 失败时适配器已调 onError，
+    // 显式 flush 处不再重复上报，避免一次失败报两次）。
+    const reportStorageError = (error: unknown): void => {
+      const message = `存档落盘失败：${error instanceof Error ? error.message : String(error)}`;
+      if (this.#callbacks.onError !== undefined) {
+        this.#callbacks.onError(message, error);
+      } else {
+        // eslint-disable-next-line no-console
+        console.error(message, error);
+      }
+    };
     this.#createSessionVfs =
       options.createSessionVfs ??
       ((packageBytes) =>
-        createPersistentSessionVfs(
-          packageBytes,
-          options.sandboxStorage ?? {},
-        ));
+        createPersistentSessionVfs(packageBytes, {
+          ...(options.sandboxStorage ?? {}),
+          onError: options.sandboxStorage?.onError ?? reportStorageError,
+        }));
   }
 
   get session(): MrpSession | undefined {
@@ -258,12 +269,9 @@ export class LocalEmulatorClient implements EmulatorClient {
     this.#session = undefined;
     this.#sessionVfs = undefined;
     if (sessionVfs !== undefined) {
-      await sessionVfs.flush().catch((error: unknown) => {
-        this.#callbacks.onError?.(
-          `存档落盘失败：${error instanceof Error ? error.message : String(error)}`,
-          error,
-        );
-      });
+      // 落盘失败时适配器已通过 onError 上报一次，这里只吞掉 flush 的拒绝，
+      // 避免与适配器回调双重上报。
+      await sessionVfs.flush().catch(() => undefined);
     }
   }
 
