@@ -4,6 +4,8 @@
  * 本文件是自由软件：你可以依照自由软件基金会发布的 GNU 通用公共许可证
  *（第 2 版或你选择的任何更新版本）条款重新分发和/或修改它。
  * 本程序按“现状”分发，不附带任何担保；详见 LICENSE。
+ *
+ * 覆盖流式 PCM 通道（ADR-0008）与真实 `.ext` 整段声音 / 震动通道（ADR-0026）。
  */
 
 import { describe, expect, it } from "vitest";
@@ -13,6 +15,8 @@ import {
   resampleFloatChannels,
   resamplePcmToFloatChannels,
   WebAudioSink,
+  type AudioBufferLike,
+  type AudioBufferSourceNodeLike,
   type AudioContextLike,
   type AudioHost,
   type AudioWorkletNodeLike,
@@ -137,6 +141,52 @@ class FakeWorkletNode implements AudioWorkletNodeLike {
   }
 }
 
+class FakeBuffer implements AudioBufferLike {
+  readonly numberOfChannels: number;
+  readonly length: number;
+  readonly sampleRate: number;
+  readonly channels: Float32Array[];
+
+  constructor(numberOfChannels: number, length: number, sampleRate: number) {
+    this.numberOfChannels = numberOfChannels;
+    this.length = length;
+    this.sampleRate = sampleRate;
+    this.channels = Array.from({ length: numberOfChannels }, () =>
+      new Float32Array(length),
+    );
+  }
+
+  getChannelData(channel: number): Float32Array {
+    return this.channels[channel]!;
+  }
+}
+
+class FakeBufferSource implements AudioBufferSourceNodeLike {
+  buffer: AudioBufferLike | null = null;
+  loop = false;
+  readonly connected: unknown[] = [];
+  startCalls = 0;
+  stopCalls = 0;
+  disconnectCalls = 0;
+
+  connect(destination: unknown): unknown {
+    this.connected.push(destination);
+    return destination;
+  }
+
+  disconnect(): void {
+    this.disconnectCalls += 1;
+  }
+
+  start(): void {
+    this.startCalls += 1;
+  }
+
+  stop(): void {
+    this.stopCalls += 1;
+  }
+}
+
 class FakeContext implements AudioContextLike {
   readonly sampleRate = 16000;
   state = "suspended";
@@ -145,6 +195,10 @@ class FakeContext implements AudioContextLike {
   readonly gains: FakeGain[] = [];
   resumeCalls = 0;
   closeCalls = 0;
+  readonly buffers: FakeBuffer[] = [];
+  readonly sources: FakeBufferSource[] = [];
+  readonly decoded: ArrayBuffer[] = [];
+  decodeError: Error | undefined;
   addModuleError: Error | undefined;
   moduleDeferred: { resolve: () => void; reject: (error: Error) => void } | undefined;
   readonly audioWorklet = {
@@ -164,6 +218,27 @@ class FakeContext implements AudioContextLike {
     this.gains.push(gain);
     return gain;
   }
+  createBuffer(
+    numberOfChannels: number,
+    length: number,
+    sampleRate: number,
+  ): AudioBufferLike {
+    const buffer = new FakeBuffer(numberOfChannels, length, sampleRate);
+    this.buffers.push(buffer);
+    return buffer;
+  }
+  createBufferSource(): AudioBufferSourceNodeLike {
+    const source = new FakeBufferSource();
+    this.sources.push(source);
+    return source;
+  }
+  decodeAudioData(data: ArrayBuffer): Promise<AudioBufferLike> {
+    this.decoded.push(data);
+    if (this.decodeError !== undefined) {
+      return Promise.reject(this.decodeError);
+    }
+    return Promise.resolve(new FakeBuffer(1, 2, this.sampleRate));
+  }
   resume(): Promise<void> {
     this.resumeCalls += 1;
     this.state = "running";
@@ -180,6 +255,8 @@ class FakeHost implements AudioHost {
   readonly context = new FakeContext();
   readonly nodes: FakeWorkletNode[] = [];
   readonly options: WorkletNodeOptions[] = [];
+  readonly vibrateCalls: number[] = [];
+  vibrateResult = true;
   createContextError: Error | undefined;
   createContext(): AudioContextLike {
     if (this.createContextError !== undefined) throw this.createContextError;
@@ -198,6 +275,10 @@ class FakeHost implements AudioHost {
   }
   resolveProcessorUrl(): string {
     return "worklet-url.js";
+  }
+  vibrate(pattern: number): boolean {
+    this.vibrateCalls.push(pattern);
+    return this.vibrateResult;
   }
 }
 
@@ -342,5 +423,95 @@ describe("WebAudioSink", () => {
     ).not.toThrow();
     expect(errorCount).toBe(1);
     expect(missing.getStats().error).toBe("no AudioContext");
+  });
+
+  it("整段 PCM 声音同步播放、循环、停止与重播替换", async () => {
+    const host = new FakeHost();
+    const sink = new WebAudioSink({ host });
+    const pcm = new Uint8Array(new Int16Array([0, 16384, -32768]).buffer);
+    expect(sink.playSound(4, pcm, true)).toBe(0);
+    await flush();
+    expect(host.context.buffers).toHaveLength(1);
+    expect(host.context.buffers[0]).toMatchObject({
+      numberOfChannels: 1,
+      length: 3,
+      sampleRate: 8000,
+    });
+    expect(Array.from(host.context.buffers[0]!.getChannelData(0))).toEqual([
+      0, 0.5, -1,
+    ]);
+    const first = host.context.sources[0]!;
+    expect(first.loop).toBe(true);
+    expect(first.startCalls).toBe(1);
+    expect(sink.getStats()).toMatchObject({ clipStarted: 1, clipFailed: 0 });
+
+    // 同 type 重播先停旧声
+    expect(sink.playSound(4, pcm, false)).toBe(0);
+    expect(first.stopCalls).toBe(1);
+    expect(host.context.sources).toHaveLength(2);
+    expect(host.context.sources[1]!.loop).toBe(false);
+
+    expect(sink.stopSound(4)).toBe(0);
+    expect(host.context.sources[1]!.stopCalls).toBe(1);
+    expect(sink.stopSound(4)).toBe(0); // 无活动声时幂等成功
+    expect(sink.getStats().clipStarted).toBe(2);
+  });
+
+  it("WAV/MP3 经 decodeAudioData 进入整段通道，MIDI/AMR/空数据/未启用明确失败", async () => {
+    const host = new FakeHost();
+    const sink = new WebAudioSink({ host });
+    const wav = new TextEncoder().encode("RIFF....WAVE");
+    expect(sink.playSound(1, wav, false)).toBe(0);
+    await flush();
+    expect(host.context.decoded).toHaveLength(1);
+    expect(new Uint8Array(host.context.decoded[0]!)).toEqual(wav);
+    expect(host.context.sources).toHaveLength(1);
+    expect(sink.getStats().clipStarted).toBe(1);
+
+    // MIDI / AMR / 未知类型在同步阶段即可判定，直接返回 MR_FAILED（ADR-0026）。
+    expect(sink.playSound(0, wav, false)).toBe(-1);
+    expect(sink.playSound(3, wav, false)).toBe(-1);
+    expect(sink.playSound(9, wav, false)).toBe(-1);
+    await flush();
+    expect(sink.getStats().clipFailed).toBe(3);
+
+    expect(sink.playSound(1, new Uint8Array(0), false)).toBe(-1);
+    sink.setEnabled(false);
+    expect(sink.playSound(4, wav, false)).toBe(-1);
+    expect(sink.getStats().clipFailed).toBe(5);
+    sink.dispose();
+    expect(sink.playSound(4, wav, false)).toBe(-1);
+  });
+
+  it("解码失败计入 clipFailed 且不抛错中断", async () => {
+    const host = new FakeHost();
+    host.context.decodeError = new Error("bad wav");
+    const sink = new WebAudioSink({ host });
+    expect(sink.playSound(2, new Uint8Array([1, 2, 3]), false)).toBe(0);
+    await flush();
+    expect(host.context.sources).toHaveLength(0);
+    expect(sink.getStats()).toMatchObject({ clipStarted: 0, clipFailed: 1 });
+  });
+
+  it("震动转发 startShake/stopShake，关闭音频时停震", async () => {
+    const host = new FakeHost();
+    const sink = new WebAudioSink({ host });
+    expect(sink.startShake(250)).toBe(0);
+    expect(host.vibrateCalls).toEqual([250]);
+    expect(sink.getStats().shakeAccepted).toBe(1);
+    expect(sink.startShake(0)).toBe(0);
+    expect(host.vibrateCalls).toEqual([250, 0]);
+    // ms<=0 是停震，不计入「震动被接受」。
+    expect(sink.getStats().shakeAccepted).toBe(1);
+    expect(sink.stopShake()).toBe(0);
+    expect(host.vibrateCalls).toEqual([250, 0, 0]);
+
+    // 无震动硬件的宿主仍假装成功（不计入接受）
+    host.vibrateResult = false;
+    expect(sink.startShake(100)).toBe(0);
+    expect(sink.getStats().shakeAccepted).toBe(1);
+
+    sink.setEnabled(false);
+    expect(host.vibrateCalls).toEqual([250, 0, 0, 100, 0]);
   });
 });

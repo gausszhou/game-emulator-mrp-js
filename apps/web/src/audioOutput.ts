@@ -13,12 +13,16 @@
  *   - 处理器内的 `MrpAudioQueue` 负责上溢（超过 maxQueuedSeconds 丢弃整块并计数）
  *     与欠载（静音补齐并计数），定期向主线程回报统计；
  *   - `setEnabled()` 作为宿主音频开关：关闭时增益置 0、清空待发送队列与处理器
- *     队列，并丢弃后续到达的 PCM；`setVolume()` 映射 Guest 音量到增益。
+ *     队列，并丢弃后续到达的 PCM；`setVolume()` 映射 Guest 音量到增益；
+ *   - 真实 .ext 整段声音（`playSound`/`stopSound`）与震动（`startShake`/
+ *     `stopShake`）走独立的 `AudioBufferSourceNode` 通道与 `navigator.vibrate`
+ *     （见 ADR-0026），不占用 PCM 流式队列；MIDI/AMR 无浏览器解码器时明确失败。
  *
  * 与浏览器 API 的接触通过可注入的 `AudioHost` 抽象完成，Node 测试可用假实现。
  */
 
 import type { AudioFormat, AudioSink } from "@gausszhou/mrp";
+import { EXT_SOUND_PCM, isExtSoundPlayable } from "./extSound.ts";
 import type { MrpAudioStats } from "./audio/mrp-audio-processor.js";
 import processorUrl from "./audio/mrp-audio-processor.js?url";
 
@@ -30,6 +34,22 @@ export interface GainNodeLike {
   readonly gain: AudioParamLike;
   connect(destination: unknown): unknown;
   disconnect?(): void;
+}
+
+export interface AudioBufferLike {
+  readonly sampleRate: number;
+  readonly length: number;
+  readonly numberOfChannels: number;
+  getChannelData(channel: number): Float32Array;
+}
+
+export interface AudioBufferSourceNodeLike {
+  buffer: AudioBufferLike | null;
+  loop: boolean;
+  connect(destination: unknown): unknown;
+  disconnect?(): void;
+  start(when?: number): void;
+  stop(when?: number): void;
 }
 
 export interface AudioWorkletPortLike {
@@ -49,6 +69,9 @@ export interface AudioContextLike {
   readonly destination: unknown;
   readonly audioWorklet: { addModule(url: string): Promise<void> };
   createGain(): GainNodeLike;
+  createBuffer?(numberOfChannels: number, length: number, sampleRate: number): AudioBufferLike;
+  createBufferSource?(): AudioBufferSourceNodeLike;
+  decodeAudioData?(data: ArrayBuffer): Promise<AudioBufferLike>;
   resume?(): Promise<void>;
   close?(): Promise<void>;
 }
@@ -68,6 +91,8 @@ export interface AudioHost {
     options: WorkletNodeOptions,
   ): AudioWorkletNodeLike;
   resolveProcessorUrl(): string;
+  /** 真机震动（`navigator.vibrate`）；返回是否被接受。缺失时视为不可用。 */
+  vibrate?(pattern: number): boolean;
 }
 
 export interface WebAudioSinkOptions {
@@ -88,6 +113,12 @@ export interface WebAudioSinkStats extends MrpAudioStats {
   readonly droppedWhenDisabled: number;
   readonly droppedOverflowChunks: number;
   readonly error: string | undefined;
+  /** 整段声音（真实 .ext mr_playSound）成功启动次数。 */
+  readonly clipStarted: number;
+  /** 整段声音启动失败次数（解码失败 / 类型不支持 / 上下文不可用）。 */
+  readonly clipFailed: number;
+  /** 震动被宿主接受的次数。 */
+  readonly shakeAccepted: number;
 }
 
 const DEFAULT_MAX_QUEUED_SECONDS = 1;
@@ -114,6 +145,16 @@ function defaultAudioHost(): AudioHost {
     },
     resolveProcessorUrl(): string {
       return processorUrl;
+    },
+    vibrate(pattern: number): boolean {
+      if (typeof navigator === "undefined" || typeof navigator.vibrate !== "function") {
+        return false;
+      }
+      try {
+        return navigator.vibrate(pattern);
+      } catch {
+        return false;
+      }
     },
   };
 }
@@ -223,6 +264,10 @@ export class WebAudioSink implements AudioSink {
   #droppedOverflowChunks = 0;
   #lastStats: MrpAudioStats = INITIAL_STATS;
   #disposed = false;
+  #clips = new Map<number, AudioBufferSourceNodeLike>();
+  #clipStarted = 0;
+  #clipFailed = 0;
+  #shakeAccepted = 0;
 
   constructor(options: WebAudioSinkOptions = {}) {
     this.#host = options.host ?? defaultAudioHost();
@@ -260,6 +305,8 @@ export class WebAudioSink implements AudioSink {
       this.#pending = [];
       this.#pendingFrames = 0;
       this.#postControl({ type: "reset" });
+      this.#stopClips();
+      this.#host.vibrate?.(0);
     }
   }
 
@@ -320,6 +367,7 @@ export class WebAudioSink implements AudioSink {
     this.#pending = [];
     this.#pendingFrames = 0;
     this.#postControl({ type: "reset" });
+    this.#stopClips();
   }
 
   requestStats(): void {
@@ -338,7 +386,183 @@ export class WebAudioSink implements AudioSink {
       droppedWhenDisabled: this.#droppedWhenDisabled,
       droppedOverflowChunks: this.#droppedOverflowChunks,
       error: this.#error,
+      clipStarted: this.#clipStarted,
+      clipFailed: this.#clipFailed,
+      shakeAccepted: this.#shakeAccepted,
     };
+  }
+
+  /**
+   * 整段声音播放（真实 .ext `mr_playSound`，槽 57）：type 0=MIDI、1=WAV、
+   * 2=MP3、3=AMR、4=PCM（8 kHz 16 位小端单声道）。WAV/MP3 经
+   * `decodeAudioData` 异步解码，PCM 按 8 kHz 单声道同步建缓冲；MIDI/AMR 与
+   * 未知类型浏览器无通用解码器，同步返回 -1（不假装播放，见 ADR-0026）。
+   * 同 type 再次播放会先停掉旧声，`loop` 时循环。
+   * 返回 0（MR_SUCCESS）/ -1（MR_FAILED），与参考固件一致。
+   */
+  playSound(type: number, data: Uint8Array, loop: boolean): number {
+    if (this.#disposed || !this.#enabled) {
+      this.#clipFailed += 1;
+      return -1;
+    }
+    if (data.length === 0) {
+      this.#clipFailed += 1;
+      return -1;
+    }
+    // MIDI(0) / AMR(3) 与未知类型：类型在同步阶段即可判定，直接失败，
+    // 不让 Guest 误以为已播放（ADR-0026「被否决的备选」）。
+    if (!isExtSoundPlayable(type)) {
+      this.#clipFailed += 1;
+      return -1;
+    }
+    const context = this.#ensureContext();
+    if (context === null) {
+      this.#clipFailed += 1;
+      return -1;
+    }
+    const gain = this.#gain;
+    if (gain === undefined || typeof context.createBufferSource !== "function") {
+      this.#clipFailed += 1;
+      return -1;
+    }
+    try {
+      const copy = new ArrayBuffer(data.byteLength);
+      new Uint8Array(copy).set(data);
+      if (!this.#startClip(context, gain, type, copy, loop)) {
+        this.#clipFailed += 1;
+        return -1;
+      }
+      return 0;
+    } catch {
+      this.#clipFailed += 1;
+      return -1;
+    }
+  }
+
+  /** 停止指定类型的整段声音（`mr_stopSound`，槽 58）。 */
+  stopSound(type: number): number {
+    const source = this.#clips.get(type);
+    if (source === undefined) return 0;
+    this.#clips.delete(type);
+    try {
+      source.stop();
+    } catch {
+      // 已结束的源重复 stop 忽略
+    }
+    try {
+      source.disconnect?.();
+    } catch {
+      // 忽略断开失败
+    }
+    return 0;
+  }
+
+  /**
+   * 启动震动（`mr_startShake`，槽 55）：`ms > 0` 震动，`ms <= 0` 停止。
+   * `shakeAccepted` 只统计真正启动震动的次数——`ms <= 0` 是停震，不算「接受」。
+   */
+  startShake(ms: number): number {
+    const starting = ms > 0;
+    let accepted = false;
+    try {
+      accepted = this.#host.vibrate?.(starting ? ms : 0) ?? false;
+    } catch {
+      accepted = false;
+    }
+    if (starting && accepted) this.#shakeAccepted += 1;
+    // 无震动硬件时假装成功，避免 Guest 因返回值走失败分支（桌面端常态）。
+    return 0;
+  }
+
+  /** 停止震动（`mr_stopShake`，槽 56）。 */
+  stopShake(): number {
+    try {
+      this.#host.vibrate?.(0);
+    } catch {
+      // 忽略
+    }
+    return 0;
+  }
+
+  /**
+   * 分派整段声音；返回是否已交给浏览器（同步失败返回 false，让 `playSound`
+   * 同步返回 `MR_FAILED`）。WAV/MP3 的解码仍异步，解码失败只计入 `clipFailed`。
+   */
+  #startClip(
+    context: AudioContextLike,
+    gain: GainNodeLike,
+    type: number,
+    data: ArrayBuffer,
+    loop: boolean,
+  ): boolean {
+    const start = (buffer: AudioBufferLike): void => {
+      if (this.#disposed || !this.#enabled) {
+        this.#clipFailed += 1;
+        return;
+      }
+      this.stopSound(type);
+      const source = context.createBufferSource!();
+      source.buffer = buffer;
+      source.loop = loop;
+      source.connect(gain);
+      source.start();
+      this.#clips.set(type, source);
+      this.#clipStarted += 1;
+      this.#resumeContext(context);
+    };
+    if (type === EXT_SOUND_PCM) {
+      // MR_SOUND_PCM：8 kHz 16 位小端单声道，按整段解码（短片段循环用）。
+      if (typeof context.createBuffer !== "function") return false;
+      const samples = new Int16Array(
+        data,
+        0,
+        Math.floor(data.byteLength / 2),
+      );
+      const frames = samples.length;
+      const buffer = context.createBuffer(1, Math.max(1, frames), 8000);
+      const channel = buffer.getChannelData(0);
+      for (let index = 0; index < frames; index += 1) {
+        channel[index] = (samples[index] ?? 0) / 32768;
+      }
+      start(buffer);
+      return true;
+    }
+    // 调用方已把类型收窄到 WAV/MP3（其余类型同步失败，见 `playSound`）。
+    if (typeof context.decodeAudioData !== "function") return false;
+    void context.decodeAudioData(data).then(
+      (buffer) => start(buffer),
+      () => {
+        this.#clipFailed += 1;
+      },
+    );
+    return true;
+  }
+
+  #resumeContext(context: AudioContextLike): void {
+    if (typeof context.resume !== "function") return;
+    try {
+      void context.resume().catch(() => {
+        // 自动播放策略阻止时保持静默，等待下一次播放尝试
+      });
+    } catch {
+      this.#clipFailed += 1;
+    }
+  }
+
+  #stopClips(): void {
+    for (const source of this.#clips.values()) {
+      try {
+        source.stop();
+      } catch {
+        // 忽略
+      }
+      try {
+        source.disconnect?.();
+      } catch {
+        // 忽略
+      }
+    }
+    this.#clips.clear();
   }
 
   dispose(): void {
@@ -346,6 +570,7 @@ export class WebAudioSink implements AudioSink {
     this.#disposed = true;
     this.#pending = [];
     this.#pendingFrames = 0;
+    this.#stopClips();
     try {
       this.#node?.disconnect?.();
       this.#gain?.disconnect?.();

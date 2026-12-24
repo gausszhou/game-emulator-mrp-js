@@ -17,6 +17,7 @@ import {
   type InputEvent,
   type MrpFrameResult,
   type MrpSessionOptions,
+  type RealExtAudioPort,
   type SessionDiagnostics,
 } from "@gausszhou/mrp";
 import type {
@@ -91,6 +92,33 @@ export interface LocalEmulatorClientOptions {
   readonly sandboxStorage?: OpenSandboxStorageOptions;
 }
 
+/**
+ * 构造 Local（同线程）路径的真实 `.ext` 音频端口。
+ *
+ * 与 Worker 路径的关键差异：Local 与宿主回调同线程，`onExtSound` 的返回值
+ * （例如 `WebAudioSink` 对 MIDI / AMR 返回的 `MR_FAILED`）可以**同步**回给
+ * Guest；Worker 路径跨线程拿不到解码结果，只能按类型判定可播放性
+ * （`isExtSoundPlayable`）。返回值省略时按 `MR_SUCCESS(0)` 处理。
+ */
+export function createLocalExtAudioPort(
+  callbacks: ClientCallbacks,
+  audioEnabled: () => boolean,
+): RealExtAudioPort {
+  return {
+    playSound: (type, data, loop) => {
+      if (!audioEnabled()) return -1;
+      return callbacks.onExtSound?.("play", type, new Uint8Array(data), loop) ?? 0;
+    },
+    stopSound: (type) =>
+      callbacks.onExtSound?.("stop", type, undefined, false) ?? 0,
+    startShake: (ms) => {
+      if (!audioEnabled()) return -1;
+      return callbacks.onExtShake?.("start", ms) ?? 0;
+    },
+    stopShake: () => callbacks.onExtShake?.("stop", undefined) ?? 0,
+  };
+}
+
 /** 本地直连客户端（无 Worker 时使用，也用于 Node 端测试）。 */
 export class LocalEmulatorClient implements EmulatorClient {
   readonly kind = "local" as const;
@@ -154,10 +182,14 @@ export class LocalEmulatorClient implements EmulatorClient {
       },
     };
     this.#audioSink = audioSink;
+    const extAudio = createLocalExtAudioPort(this.#callbacks, () =>
+      this.#audioEnabled,
+    );
     const createOptions: MrpSessionOptions = {
       packageBytes: new Uint8Array(bytes),
       vfs: sessionVfs.vfs,
       audio: audioSink,
+      extAudio,
       ...(options.frameInstructionBudget !== undefined
         ? { frameInstructionBudget: options.frameInstructionBudget }
         : {}),
@@ -248,7 +280,10 @@ export class LocalEmulatorClient implements EmulatorClient {
 
   setAudioEnabled(enabled: boolean): void {
     this.#audioEnabled = enabled;
-    if (!enabled) this.#audioSink?.stop();
+    if (!enabled) {
+      this.#audioSink?.stop();
+      this.#callbacks.onExtShake?.("stop", undefined);
+    }
   }
 
   async diagnostics(): Promise<SessionDiagnostics> {

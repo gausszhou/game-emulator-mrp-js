@@ -9,7 +9,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { NetworkDriver, NetworkHost } from "@gausszhou/mrp";
+import type {
+  MrpSessionOptions,
+  NetworkDriver,
+  NetworkHost,
+} from "@gausszhou/mrp";
 import type {
   EmulatorCommand,
   EmulatorResponse,
@@ -23,7 +27,10 @@ import {
   type WorkerErrorEventLike,
   type WorkerLike,
 } from "../src/emulator/client.ts";
-import { LocalEmulatorClient } from "../src/emulator/localClient.ts";
+import {
+  LocalEmulatorClient,
+  createLocalExtAudioPort,
+} from "../src/emulator/localClient.ts";
 
 const demoPath = join(
   import.meta.dirname,
@@ -137,6 +144,50 @@ describe("LocalEmulatorClient（本地直连会话）", () => {
     expect(() => client.start()).toThrow(/尚未加载/);
     expect(() => client.pause()).toThrow(/尚未加载/);
     client.dispose();
+  });
+
+  it("Local 路径把宿主音频回调的 MR_FAILED 原样透传给 Guest", () => {
+    const sounds: Array<{ kind: string; type: number; loop: boolean }> = [];
+    const shakes: string[] = [];
+    let enabled = true;
+    const port = createLocalExtAudioPort(
+      {
+        onExtSound: (kind, type, _data, loop) => {
+          sounds.push({ kind, type, loop });
+          // 宿主无 MIDI 解码器：同步返回 MR_FAILED。
+          return type === 0 ? -1 : 0;
+        },
+        onExtShake: (kind) => {
+          shakes.push(kind);
+        },
+      },
+      () => enabled,
+    );
+
+    expect(port.playSound?.(4, new Uint8Array([0, 1]), true)).toBe(0);
+    expect(port.playSound?.(0, new Uint8Array([1]), false)).toBe(-1);
+    expect(port.startShake?.(250)).toBe(0);
+    expect(port.stopShake?.()).toBe(0);
+    expect(sounds).toEqual([
+      { kind: "play", type: 4, loop: true },
+      { kind: "play", type: 0, loop: false },
+    ]);
+    expect(shakes).toEqual(["start", "stop"]);
+
+    // 宿主音频关闭后播放 / 震动返回 -1，停声 / 停震仍转发。
+    enabled = false;
+    expect(port.playSound?.(4, new Uint8Array([0, 1]), false)).toBe(-1);
+    expect(port.startShake?.(250)).toBe(-1);
+    expect(port.stopSound?.(4)).toBe(0);
+    expect(port.stopShake?.()).toBe(0);
+  });
+
+  it("回调省略返回值时端口按 MR_SUCCESS 处理", () => {
+    const port = createLocalExtAudioPort({}, () => true);
+    expect(port.playSound?.(4, new Uint8Array([0, 1]), false)).toBe(0);
+    expect(port.startShake?.(100)).toBe(0);
+    expect(port.stopShake?.()).toBe(0);
+    expect(port.stopSound?.(1)).toBe(0);
   });
 });
 
@@ -295,6 +346,43 @@ describe("SessionWorkerHost 协议", () => {
       message: "停止创建",
       stack: expect.stringContaining("停止创建"),
     });
+  });
+
+  it("真实 .ext 音频端口在 Worker 侧按类型同步判定可播放性", async () => {
+    let received: MrpSessionOptions | undefined;
+    const messages: EmulatorResponse[] = [];
+    const host = new SessionWorkerHost({
+      post: (message) => messages.push(message),
+      createSession: async (options) => {
+        received = options;
+        throw new Error("停止创建");
+      },
+    });
+    await host.handleMessage({
+      type: "load",
+      requestId: 11,
+      bytes: new Uint8Array([1]).buffer,
+      options: {},
+    });
+    const port = received?.extAudio;
+    expect(port?.playSound).toBeDefined();
+
+    // PCM(4) / WAV(1) / MP3(2) 受理并回 0；MIDI(0) / AMR(3) / 未知同步失败。
+    expect(port?.playSound?.(4, new Uint8Array([0, 1]), false)).toBe(0);
+    expect(port?.playSound?.(1, new Uint8Array([1]), false)).toBe(0);
+    expect(port?.playSound?.(2, new Uint8Array([1]), false)).toBe(0);
+    expect(port?.playSound?.(0, new Uint8Array([1]), false)).toBe(-1);
+    expect(port?.playSound?.(3, new Uint8Array([1]), false)).toBe(-1);
+    expect(port?.playSound?.(9, new Uint8Array([1]), false)).toBe(-1);
+
+    // 关闭宿主音频后播放 / 震动返回 -1，停声停震仍幂等转发。
+    await host.handleMessage({ type: "audio-enabled", enabled: false });
+    expect(port?.playSound?.(4, new Uint8Array([0, 1]), false)).toBe(-1);
+    expect(port?.startShake?.(250)).toBe(-1);
+    expect(port?.stopShake?.()).toBe(0);
+    expect(port?.stopSound?.(4)).toBe(0);
+    expect(messages.some((message) => message.type === "ext-shake")).toBe(true);
+    host.dispose();
   });
 });
 

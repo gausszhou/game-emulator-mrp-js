@@ -35,6 +35,23 @@ export interface ClientCallbacks {
   readonly onAudio?: (samples: Int16Array, format: AudioFormat) => void;
   readonly onAudioStop?: () => void;
   readonly onAudioVolume?: (volume: number) => void;
+  /**
+   * 真实 .ext 整段声音（槽 57/58）；data 为本消息所有权字节。
+   * 返回 `MR_SUCCESS(0)` / `MR_FAILED(-1)` 会原样回给 Guest；省略返回值视为 0。
+   */
+  readonly onExtSound?: (
+    kind: "play" | "stop",
+    soundType: number,
+    data: Uint8Array | undefined,
+    loop: boolean,
+  ) => number | void;
+  /**
+   * 真实 .ext 震动（槽 55/56）。返回值同样回给 Guest，省略视为 0。
+   */
+  readonly onExtShake?: (
+    kind: "start" | "stop",
+    ms: number | undefined,
+  ) => number | void;
 }
 
 export interface LoadResult extends LoadedInfo {
@@ -350,6 +367,21 @@ export class WorkerEmulatorClient implements EmulatorClient {
       }
       case "audio-volume": {
         this.#callbacks.onAudioVolume?.(message.volume);
+        return;
+      }
+      case "ext-sound": {
+        const data =
+          message.data !== undefined ? new Uint8Array(message.data) : undefined;
+        this.#callbacks.onExtSound?.(
+          message.kind,
+          message.soundType,
+          data,
+          message.loop ?? false,
+        );
+        return;
+      }
+      case "ext-shake": {
+        this.#callbacks.onExtShake?.(message.kind, message.ms);
         return;
       }
       case "error": {

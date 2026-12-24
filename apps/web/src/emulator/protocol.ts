@@ -105,6 +105,20 @@ export type EmulatorResponse =
   | { readonly type: "audio-stop" }
   | { readonly type: "audio-volume"; readonly volume: number }
   | {
+      /** 真实 .ext 整段声音（槽 57/58）；`play` 时 data 随消息转移。 */
+      readonly type: "ext-sound";
+      readonly kind: "play" | "stop";
+      readonly soundType: number;
+      readonly loop?: boolean;
+      readonly data?: ArrayBuffer;
+    }
+  | {
+      /** 真实 .ext 震动（槽 55/56）；`stop` 时 ms 省略。 */
+      readonly type: "ext-shake";
+      readonly kind: "start" | "stop";
+      readonly ms?: number;
+    }
+  | {
       readonly type: "error";
       readonly message: string;
       readonly requestId?: number;

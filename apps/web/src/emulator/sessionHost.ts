@@ -17,6 +17,7 @@ import {
   type MrpFrameResult,
   type NetworkDriver,
   type MrpSessionOptions,
+  type RealExtAudioPort,
   type RealExtGlyphProvider,
 } from "@gausszhou/mrp";
 import { BrowserNetworkDriver } from "./networkDriver.ts";
@@ -25,6 +26,7 @@ import {
   type OpenSandboxStorageOptions,
   type SessionVfsHandle,
 } from "../sandboxStorage.ts";
+import { isExtSoundPlayable } from "../extSound.ts";
 import type {
   EmulatorCommand,
   EmulatorResponse,
@@ -113,6 +115,7 @@ export class SessionWorkerHost {
   #disposed = false;
   #audioEnabled = true;
   readonly #audioSink: AudioSink;
+  readonly #extAudio: RealExtAudioPort;
 
   constructor(options: SessionWorkerHostOptions) {
     this.#post = options.post;
@@ -149,6 +152,39 @@ export class SessionWorkerHost {
       },
       setVolume: (volume) => {
         this.#post({ type: "audio-volume", volume });
+      },
+    };
+    this.#extAudio = {
+      playSound: (type, data, loop) => {
+        if (!this.#audioEnabled) return -1;
+        // Worker 无法同步拿到主线程解码结果，但类型不可播放在这里就能判定：
+        // 与 WebAudioSink 共用 isExtSoundPlayable，避免 Worker 假成功。
+        if (!isExtSoundPlayable(type)) return -1;
+        const copy = new Uint8Array(data);
+        this.#post(
+          {
+            type: "ext-sound",
+            kind: "play",
+            soundType: type,
+            loop,
+            data: copy.buffer as ArrayBuffer,
+          },
+          [copy.buffer as ArrayBuffer],
+        );
+        return 0;
+      },
+      stopSound: (type) => {
+        this.#post({ type: "ext-sound", kind: "stop", soundType: type });
+        return 0;
+      },
+      startShake: (ms) => {
+        if (!this.#audioEnabled) return -1;
+        this.#post({ type: "ext-shake", kind: "start", ms });
+        return 0;
+      },
+      stopShake: () => {
+        this.#post({ type: "ext-shake", kind: "stop" });
+        return 0;
       },
     };
   }
@@ -215,7 +251,10 @@ export class SessionWorkerHost {
         }
         case "audio-enabled": {
           this.#audioEnabled = command.enabled;
-          if (!command.enabled) this.#post({ type: "audio-stop" });
+          if (!command.enabled) {
+            this.#post({ type: "audio-stop" });
+            this.#post({ type: "ext-shake", kind: "stop" });
+          }
           return;
         }
         case "dispose": {
@@ -279,6 +318,7 @@ export class SessionWorkerHost {
       ...(options?.height !== undefined ? { height: options.height } : {}),
       networkDriver: this.#createNetworkDriver(),
       audio: this.#audioSink,
+      extAudio: this.#extAudio,
       ...(this.#glyphProvider !== undefined
         ? { extGlyphProvider: this.#glyphProvider }
         : {}),

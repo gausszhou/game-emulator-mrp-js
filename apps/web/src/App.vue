@@ -472,6 +472,21 @@ function createCallbacks(): ClientCallbacks {
       guestVolume = volume;
       applyAudioVolume();
     },
+    onExtSound: (kind, soundType, data, loop) => {
+      if (kind === "stop") {
+        audioSink?.stopSound(soundType);
+        return;
+      }
+      // 协议保证 play 消息一定带数据；缺失时按丢弃处理，不退化成停声。
+      if (data !== undefined) audioSink?.playSound(soundType, data, loop);
+    },
+    onExtShake: (kind, ms) => {
+      if (kind === "start") {
+        audioSink?.startShake(ms ?? 0);
+      } else {
+        audioSink?.stopShake();
+      }
+    },
   };
 }
 
