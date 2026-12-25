@@ -235,7 +235,7 @@ pal / unicorn ──▶ （零依赖）
 以真实 MRP 样本（放在 gitignore 的 `.tmp/` 中，不提交）驱动兼容性工作。
 
 - [x] **P0** 内置黑盒追踪器：按 API 调用流水统计缺失/未实现接口，输出可读报告
-- [~] **P1** 典型样本启动、渲染、输入、存档小范围验证（合成样本已覆盖；真实 PvZ 样本已通过 Lua + 真实 `.ext` ABI 启动、显示主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 有真实脏帧与扩展调用增长；真实文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档写入与跨 VFS 读取已验证（ADR-0015）；反恐特警2 / 超级魂斗罗 / 幻想三国经启动预算与槽表补齐后可加载并运行 120 帧，Web 无头验收约 60 FPS（ADR-0016）；网络 / 短信 / 拨号槽在离线环境假装成功，幻想三国越过“拨号失败”进入“正在连接服务器”，字符串 / 文件指针区按 guest 释放回收并与堆同限（ADR-0020）；追加样本 `490111_240x320_sanguo.mrp` 在补齐 `mr_platEx(1305)`、平台内存、双堆 arena 与私有加载器 cacheSync 装载后可运行 3000 帧（ADR-0022）；真实震动 / 整段声音槽 55–58 已接通核心同步端口与 Web 整段播放 / `navigator.vibrate`（ADR-0026，真实样本下发的 MIDI 由宿主侧 SMF 解析 + 离线合成渲染后播出（ADR-0027），仅 AMR 明确失败，真实浏览器试听仍待手工验证）；真实网络、宿主 UI、完整读档与完整玩法仍待验证；见 COMPATIBILITY.md）
+- [~] **P1** 典型样本启动、渲染、输入、存档小范围验证（合成样本已覆盖；真实 PvZ 样本已通过 Lua + 真实 `.ext` ABI 启动、显示主菜单并响应软键 / 指针输入，`pnpm e2e:real --press 112 --post-frames 360` 有真实脏帧与扩展调用增长；真实文件槽按 `mr_platEx(1204)` 工作目录解析并接入会话 VFS，PvZ 300 字节存档写入与跨 VFS 读取已验证（ADR-0015）；反恐特警2 / 超级魂斗罗 / 幻想三国经启动预算与槽表补齐后可加载并运行 120 帧，Web 无头验收约 60 FPS（ADR-0016）；网络 / 短信 / 拨号槽在离线环境假装成功，幻想三国越过“拨号失败”进入“正在连接服务器”，字符串 / 文件指针区按 guest 释放回收并与堆同限（ADR-0020）；追加样本 `490111_240x320_sanguo.mrp` 在补齐 `mr_platEx(1305)`、平台内存、双堆 arena 与私有加载器 cacheSync 装载后可运行 3000 帧（ADR-0022）；真实震动 / 整段声音槽 55–58 已接通核心同步端口与 Web 整段播放 / `navigator.vibrate`（ADR-0026，真实样本下发的 MIDI 由宿主侧 SMF 解析 + 离线合成渲染后播出（ADR-0027），仅 AMR 明确失败；真实样本的 MIDI 已在无头 Chrome 内录制系统输出做机器验收：4 个会调 `mr_playSound` 的样本均录到音乐且与 `AudioBufferSourceNode` 时长吻合，主观音色试听与震动仍未人工确认）；真实网络、宿主 UI、完整读档与完整玩法仍待验证；见 COMPATIBILITY.md）
 - [x] **P1** 兼容性文档 `COMPATIBILITY.md`：已知可用/部分可用/不可用与原因
 - [x] **P1** 性能基线：每帧模拟耗时、绘制耗时、内存占用与浏览器帧率
 - [x] **P2** 热点优化（钩子开销、显存提交、分配器、API 分发）
@@ -262,7 +262,10 @@ pal / unicorn ──▶ （零依赖）
 > 真实震动 / 整段声音槽已接通（[ADR-0026](docs/adr/0026-real-ext-audio-shake-port.md)），
 > 真实样本下发的 MIDI 由宿主侧 SMF 解析与离线合成渲染后播出
 > （[ADR-0027](docs/adr/0027-host-side-smf-midi-synthesis.md)，5 个真实样本中 4 个实测
-> 只调 `mr_playSound(type=0)` 且载荷为 `MThd` 标准 MIDI）；
+> 只调 `mr_playSound(type=0)` 且载荷为 `MThd` 标准 MIDI）；浏览器音频已用无头 Chrome
+> （不加 `--mute-audio`）+ PulseAudio 录制系统输出做机器验收：4 个样本均录到音乐，
+> 电平与 `AudioBufferSourceNode` 时长同 Node 侧渲染结果吻合；该验收依赖本地 Chrome /
+> PulseAudio 与真实样本，未进 CI，主观音色与震动仍未人工确认；
 > 真实网络槽、宿主 UI 槽、内部表 Lua C API 函数项、证书校验、完整读档与玩法尚未验收
 > （详见 [COMPATIBILITY.md](./COMPATIBILITY.md)）。阶段 8 的最低“真实样本进入可交互
 > 画面”有证据，但整阶段保持部分完成。
